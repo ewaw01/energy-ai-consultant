@@ -1,0 +1,47 @@
+# Секреты
+.env
+.env.local
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Java
+target/
+build/
+*.class
+*.jar
+*.war
+!.mvn/wrapper/maven-wrapper.jar
+
+# База данных
+db/
+*.mv.db
+*.trace.db
+
+# Результаты прогонов
+submission.csv
+submission*.zip
+eval_results/
+*.log
+
+# Материалы кейса
+# data/*.zip
+# data/*.md
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db

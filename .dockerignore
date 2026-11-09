@@ -1,0 +1,13 @@
+.git
+backend
+data
+docs
+*.zip
+**/__pycache__
+**/*.pyc
+.venv
+venv
+.idea
+.vscode
+README.md
+PROJECT-STRUCTURE.txt
