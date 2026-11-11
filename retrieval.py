@@ -213,6 +213,10 @@ class Index:
                                           config.reranker_top_n)
                 picked = [candidates[i] for i in order if 0 <= i < len(candidates)]
                 if picked:
+                    # Реранкер может вернуть меньше limit фрагментов — добираем
+                    # остатком RRF-выдачи, чтобы в промпт уходило до top_k.
+                    seen = {id(c) for c in picked}
+                    picked += [c for c in candidates if id(c) not in seen]
                     return picked[:limit]
             except Exception:
                 pass  # остаёмся на RRF
