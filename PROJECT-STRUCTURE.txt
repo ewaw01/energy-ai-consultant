@@ -338,14 +338,14 @@ AI/ML + лид (Соня, sophiesss1)
     tests/, Makefile, CI, docs/design/, контракты, ревью PR
 
 Backend (Вадим, ewaw01)
-    backend/ (controller/, service/, config/, exception/),
+    backend/ (controller/, service/, config/, exception/,
+    entity/, repository/ — JPA/Hibernate, Postgres),
     docker-compose.yml, .env.example, README для
     жюри, Docker-файлы, docs/api.txt
 
 Frontend + backend (Ваня, artemev009)
     backend/src/main/resources/static/,
     backend/.../client/ (клиент к ml-service),
-    backend/.../entity/ и .../repository/ (слой данных),
     скорость и стабильность (замеры latency, ретраи),
     e2e-проверка сценария — задача 3.5
 

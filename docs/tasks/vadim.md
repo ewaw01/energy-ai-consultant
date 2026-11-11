@@ -2,11 +2,14 @@
 
 Общий контекст — `docs/tasks/README.md`. План — `docs/plan.md`.
 
-**Зона:** API для браузера, запуск всего проекта. Слой данных (JPA/Postgres)
-и клиент к ml-service — у Вани, вы делите backend по слоям.
-**Папки:** `backend/` (controller/, service/, config/, exception/),
-`docker-compose.yml`, `Dockerfile` (backend и ml-service),
-`.env.example`, `.dockerignore`, `README.md`, `docs/api.txt`.
+**Зона:** API для браузера, хранение (JPA/Hibernate, Postgres), запуск
+всего проекта. Клиент к ml-service и фронтенд — у Вани.
+**Стек (твой):** Java 21, Spring Boot, JPA/Hibernate, PostgreSQL, Docker,
+Maven, JUnit 5 + Mockito. Spring Security и JWT НЕ подключаем —
+авторизация не нужна, прямой ответ организаторов (Q1, D-09).
+**Папки:** `backend/` (controller/, service/, config/, exception/,
+`entity/`, `repository/`), `docker-compose.yml`, `Dockerfile` (backend и
+ml-service), `.env.example`, `.dockerignore`, `README.md`, `docs/api.txt`.
 
 ## Что прочитать
 
@@ -21,14 +24,14 @@
 1. **Контракт HTTP API** в `docs/api.txt` по черновику из contracts.md §3 —
    согласовать с Ваней (ему ходить в эти эндпоинты из фронта). Это первый шаг,
    он разблокирует фронтенд.
-2. **Слой данных (Postgres)** — зона Вани (`entity/`, `repository/`): сущности
-   уже в каркасе, он делает репозитории и сохранение истории/заявок. Тебе
-   нужны только его интерфейсы для сервисов. История ВСЕХ сессий хранится,
-   включая диалоги без заявки (требование кейса п.5).
+2. **Слой данных (JPA/Hibernate, Postgres)** — твоя зона: сущности уже в
+   каркасе (`DialogSession`, `ChatMessage`, `Lead`), делаешь репозитории
+   (`repository/`) и сохранение/чтение истории и заявок. История ВСЕХ
+   сессий хранится, включая диалоги без заявки (требование кейса п.5).
 3. **Эндпоинты и сервисы:** создание сессии, сообщение (вопрос -> ml-service
    -> ответ + sources + latency), получение истории, «Новый диалог» (сброс
    контекста), сохранение заявки. Твой ChatService оркестрирует: вызов
-   MlServiceClient (Ваня) + репозитории (Ваня).
+   MlServiceClient (Ваня) + твои репозитории.
 4. **Клиент к ml-service** — зона Вани (`client/`), дай ему интерфейс и DTO.
 5. Ошибки ml-service на уровне сервиса: чат не должен падать — понятный
    ответ фронту вместо 500 без тела (таймауты и ретраи в клиенте — Ваня, 3.5).
@@ -52,4 +55,5 @@
 
 - Контракт с Python — только через `docs/design/contracts.md`; если не хватает
   поля — проси Соню изменить контракт, не добавляй «в обход».
+- На сервисы и репозитории — unit-тесты (JUnit 5 + Mockito).
 - Перед PR: `./mvnw spring-boot:run` поднимается, `make test` зелёный.

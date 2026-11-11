@@ -42,8 +42,8 @@
 ## Этап 3 — веб (можно начинать сразу, не дожидаясь ядра)
 
 - 3.1 `ml-service/main.py` на реальном engine — Соня
-- 3.2 Java API + Postgres: Вадим (API, сервисы) + Ваня (persistence JPA,
-  клиент к ml-service)
+- 3.2 Java API + Postgres: Вадим (API, сервисы, persistence JPA/Hibernate)
+  + Ваня (клиент к ml-service)
 - 3.3 Чат + режим отладки + форма заявки — Ваня
 - 3.4 Docker: Dockerfiles, compose, .env.example, README — Вадим
 - 3.5 Скорость и стабильность (15% оценки): замеры latency, таймауты/
