@@ -29,10 +29,13 @@ def _capture_post(monkeypatch):
 
 
 class TestDisableThinking:
-    def test_flag_off_by_default(self, monkeypatch):
-        """Без DISABLE_THINKING в окружении флаг выключен (поведение платформы)."""
-        for name in ("DISABLE_THINKING",):
-            monkeypatch.delenv(name, raising=False)
+    def test_flag_on_by_default(self, monkeypatch):
+        """Без DISABLE_THINKING в окружении флаг включён (D-16)."""
+        monkeypatch.delenv("DISABLE_THINKING", raising=False)
+        assert llm_client.load_config().disable_thinking is True
+
+    def test_flag_explicit_off(self, monkeypatch):
+        monkeypatch.setenv("DISABLE_THINKING", "0")
         assert llm_client.load_config().disable_thinking is False
 
     def test_flag_from_env(self, monkeypatch):
@@ -48,3 +51,31 @@ class TestDisableThinking:
         bodies = _capture_post(monkeypatch)
         llm_client.chat(_config(True), [{"role": "user", "content": "hi"}])
         assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
+
+    def test_retry_without_kwargs_on_rejection(self, monkeypatch):
+        """Прокси не принял chat_template_kwargs — повтор без него (D-16)."""
+        bodies = []
+
+        def rejecting_post(client, config, endpoint, body):
+            bodies.append(dict(body))
+            if "chat_template_kwargs" in body:
+                raise RuntimeError("LLM API /chat/completions: HTTP 400")
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+        monkeypatch.setattr(llm_client, "_post", rejecting_post)
+        text = llm_client.chat(_config(True), [{"role": "user", "content": "hi"}])
+        assert text == "ok"
+        assert len(bodies) == 2
+        assert "chat_template_kwargs" in bodies[0]
+        assert "chat_template_kwargs" not in bodies[1]
+
+    def test_no_retry_when_flag_off(self, monkeypatch):
+        def rejecting_post(client, config, endpoint, body):
+            raise RuntimeError("LLM API /chat/completions: HTTP 400")
+
+        monkeypatch.setattr(llm_client, "_post", rejecting_post)
+        try:
+            llm_client.chat(_config(False), [{"role": "user", "content": "hi"}])
+            raise AssertionError("ожидали RuntimeError")
+        except RuntimeError:
+            pass

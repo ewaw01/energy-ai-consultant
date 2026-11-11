@@ -40,8 +40,11 @@ def _number(name: str, default, lower, upper, kind=int):
         return default
 
 
-def _flag(name: str) -> bool:
-    return _env(name).lower() in ("1", "true", "yes", "on")
+def _flag(name: str, default: bool = False) -> bool:
+    value = _env(name)
+    if not value:
+        return default
+    return value.lower() in ("1", "true", "yes", "on")
 
 
 @dataclass(frozen=True)
@@ -59,8 +62,9 @@ class ModelConfig:
     top_k: int
     reranker_top_n: int
     # Отключать ли reasoning-режим у Qwen (chat_template_kwargs.enable_thinking=false).
-    # Локально на Cloud.ru экономит время и токены; по умолчанию выключено,
-    # чтобы не менять поведение на прокси платформы (D-15).
+    # По умолчанию ВКЛЮЧЕНО (D-16 после разведки: 274,9 с на платформе);
+    # явно выключить — DISABLE_THINKING=0. Если прокси не принимает параметр,
+    # chat() повторяет запрос без него.
     disable_thinking: bool = False
 
     @property
@@ -84,7 +88,7 @@ def load_config() -> ModelConfig:
         max_workers=_number("MAX_WORKERS", 3, 1, 8),
         top_k=_number("TOP_K", 8, 1, 30),
         reranker_top_n=_number("RERANKER_TOP_N", 4, 1, 30),
-        disable_thinking=_flag("DISABLE_THINKING"),
+        disable_thinking=_flag("DISABLE_THINKING", default=True),
     )
 
 
@@ -131,7 +135,15 @@ def chat(config: ModelConfig, messages: list[dict], *, max_tokens: int | None = 
         # токенов на «рассуждения» — медленнее и дороже (D-15).
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
-        result = _post(client, config, "/chat/completions", payload)
+        try:
+            result = _post(client, config, "/chat/completions", payload)
+        except RuntimeError:
+            if "chat_template_kwargs" not in payload:
+                raise
+            # Прокси мог не принять chat_template_kwargs (4xx) — повторяем
+            # без него, тогда работаем как v1 (D-16).
+            payload.pop("chat_template_kwargs")
+            result = _post(client, config, "/chat/completions", payload)
     answer = result["choices"][0]["message"].get("content", "")
     if not isinstance(answer, str) or not answer.strip():
         raise RuntimeError("LLM вернула пустой ответ")
