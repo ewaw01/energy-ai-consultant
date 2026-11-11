@@ -75,7 +75,7 @@ def main() -> None:
     print(f"Вопросов: {len(questions)}", flush=True)
 
     answers: dict[str, str] = {}
-    max_workers = int(os.getenv("MAX_WORKERS", "3") or "3")
+    max_workers = int(os.getenv("MAX_WORKERS", "6") or "6")
     with ThreadPoolExecutor(max_workers=max(1, min(8, max_workers))) as pool:
         futures = [pool.submit(work, qid, q) for qid, q in questions]
         for future in as_completed(futures):
