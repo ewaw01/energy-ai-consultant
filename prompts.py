@@ -67,7 +67,7 @@ def build_answer_prompt(question: str, history: list[dict], fragments: list[str]
 
     history — [{"role": "user"|"assistant", "content": str}], см. docs/design/contracts.md.
     fragments — тексты фрагментов базы (уже с именем документа в первой строке).
-    Версия v0: формулировки финализируются с Викой (задача 1.6).
+    Версия v0.8 (сабмит #5, скор 61.937): итерации промпта — лог в docs/decisions.txt.
     """
     context = "\n\n".join(f"Фрагмент {i}:\n{frag}" for i, frag in enumerate(fragments, 1))
     messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n\nФрагменты базы знаний:\n" + context}]
