@@ -1,55 +1,38 @@
 package com.energy.consultant.entity;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
 import java.time.Instant;
 import java.util.UUID;
 
-/**
- * Одна реплика диалога (role: "user" | "assistant"). Владелец — Вадим (задача 3.2).
- * Для ответов ассистента сохраняем action/sources/latency — нужно для
- * режима отладки и разбора качества после хакатона.
- */
 @Entity
 @Table(name = "chat_messages")
+@NoArgsConstructor
+@AllArgsConstructor
+@Data
 public class ChatMessage {
-
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "id")
     private Long id;
 
+    @Column(name = "session_id")
     private UUID sessionId;
 
+    @Column(name = "role")
     private String role;
 
+    @Column(name = "content", length = 10000)
     private String content;
 
+    @Column(name = "created_at")
     private Instant createdAt;
-
-    protected ChatMessage() {
-        // для JPA
-    }
-
-    public Long getId() {
-        return id;
-    }
-
-    public UUID getSessionId() {
-        return sessionId;
-    }
-
-    public String getRole() {
-        return role;
-    }
-
-    public String getContent() {
-        return content;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
 }
