@@ -43,6 +43,10 @@ public class ChatService {
         return session.getId();
     }
 
+    // Без @Transactional: внутри идёт HTTP-вызов ml-service, и держать
+    // соединение с БД всё это время нельзя — при нескольких диалогах
+    // закончится пул. Поэтому пара «вопрос + ответ» не атомарна: если
+    // второе сохранение упадёт, в истории останется вопрос без ответа.
     public ChatResponse sendMessage(UUID sessionId, String question) {
         log.info("called method sendMessage");
 
