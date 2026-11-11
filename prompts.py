@@ -38,8 +38,14 @@ def build_answer_prompt(question: str, history: list[dict], fragments: list[str]
     """Сообщения для генерации ответа: система + контекст + история + вопрос.
 
     history — [{"role": "user"|"assistant", "content": str}], см. docs/design/contracts.md.
+    fragments — тексты фрагментов базы (уже с именем документа в первой строке).
+    Версия v0: формулировки финализируются с Викой (задача 1.6).
     """
-    not_ready("prompts.build_answer_prompt", "Соня", "1.6")
+    context = "\n\n".join(f"Фрагмент {i}:\n{frag}" for i, frag in enumerate(fragments, 1))
+    messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n\nФрагменты базы знаний:\n" + context}]
+    messages.extend(history)
+    messages.append({"role": "user", "content": question})
+    return messages
 
 
 def build_lead_summary_prompt(history: list[dict]) -> list[dict]:
