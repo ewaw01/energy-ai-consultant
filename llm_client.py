@@ -85,7 +85,7 @@ def load_config() -> ModelConfig:
         reranker_model=_env("RERANKER_MODEL", "qwen/qwen3-reranker-8b"),
         temperature=_number("TEMPERATURE", 0.0, 0.0, 2.0, float),
         max_tokens=_number("MAX_TOKENS", 2048, 128, 8192),
-        max_workers=_number("MAX_WORKERS", 3, 1, 8),
+        max_workers=_number("MAX_WORKERS", 6, 1, 8),
         top_k=_number("TOP_K", 8, 1, 30),
         reranker_top_n=_number("RERANKER_TOP_N", 4, 1, 30),
         disable_thinking=_flag("DISABLE_THINKING", default=True),
