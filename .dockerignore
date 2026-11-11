@@ -1,0 +1,16 @@
+.git
+.idea
+.vscode
+.env
+backend
+data
+docs
+tests
+*.zip
+**/__pycache__
+**/*.pyc
+.venv
+venv
+README.md
+PROJECT-STRUCTURE.txt
+Makefile
