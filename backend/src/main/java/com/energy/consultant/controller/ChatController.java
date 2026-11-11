@@ -3,52 +3,62 @@ package com.energy.consultant.controller;
 import com.energy.consultant.dto.ChatResponse;
 import com.energy.consultant.dto.LeadDto;
 import com.energy.consultant.dto.MessageDto;
+import com.energy.consultant.dto.QuestionRequest;
 import com.energy.consultant.service.ChatService;
+import com.energy.consultant.service.LeadService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
 
-/**
- * HTTP API чата для фронтенда. Владелец — Вадим (задача 3.2).
- * Детальный контракт фиксируется в docs/api.txt (черновик — contracts.md §3).
- */
 @RestController
+@RequiredArgsConstructor
 @RequestMapping("/api")
 public class ChatController {
-
+    private final Logger log = LoggerFactory.getLogger(ChatController.class);
     private final ChatService chatService;
+    private final LeadService leadService;
 
-    public ChatController(ChatService chatService) {
-        this.chatService = chatService;
-    }
-
-    /** Создать сессию диалога. Ответ: {"sessionId": "..."}. */
     @PostMapping("/sessions")
-    public Map<String, UUID> createSession() {
-        return Map.of("sessionId", chatService.newSession());
+    public ResponseEntity<Map<String, UUID>> createSession() {
+        log.info("called method createSession");
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(Map.of("sessionId", chatService.newSession()));
     }
 
-    /** Сообщение пользователя. Тело: {"question": "..."}. Ответ — ChatResponse. */
     @PostMapping("/sessions/{id}/messages")
-    public ChatResponse sendMessage(@PathVariable UUID id, @RequestBody Map<String, String> body) {
-        return chatService.sendMessage(id, body.get("question"));
+    public ResponseEntity<ChatResponse> sendMessage(
+            @PathVariable UUID id,
+            @RequestBody @Valid QuestionRequest request
+    ) {
+        log.info("called method sendMessage");
+
+        return ResponseEntity.ok().body(chatService.sendMessage(id, request.question()));
     }
 
-    /** История сессии (восстановление чата после перезагрузки страницы). */
     @GetMapping("/sessions/{id}")
-    public List<MessageDto> history(@PathVariable UUID id) {
-        return chatService.history(id);
+    public ResponseEntity<List<MessageDto>> history(@PathVariable UUID id) {
+        log.info("called method history");
+
+        return ResponseEntity.ok().body(chatService.history(id));
     }
 
-    /** Заявка менеджеру. Тело — LeadDto. */
     @PostMapping("/sessions/{id}/lead")
-    public void saveLead(@PathVariable UUID id, @RequestBody LeadDto lead) {
-        chatService.saveLead(id, lead);
+    public ResponseEntity<Map<String, String>> saveLead(
+            @PathVariable UUID id,
+            @RequestBody @Valid LeadDto lead
+    ) {
+        log.info("called method saveLead");
+
+        leadService.saveLead(id, lead);
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("status", "saved"));
     }
 }

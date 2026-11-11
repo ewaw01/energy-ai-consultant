@@ -1,40 +1,118 @@
 package com.energy.consultant.service;
 
+import com.energy.consultant.client.MlServiceClient;
+import com.energy.consultant.dto.ChatRequest;
 import com.energy.consultant.dto.ChatResponse;
-import com.energy.consultant.dto.LeadDto;
 import com.energy.consultant.dto.MessageDto;
-import com.energy.consultant.exception.NotReadyException;
-import java.util.List;
-import java.util.UUID;
+import com.energy.consultant.dto.SessionDto;
+import com.energy.consultant.entity.ChatMessage;
+import com.energy.consultant.entity.DialogSession;
+import com.energy.consultant.repository.ChatMessageRepository;
+import com.energy.consultant.repository.DialogSessionRepository;
+import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Логика диалогов и заявок. Владелец — Вадим (задача 3.2).
- *
- * Java НЕ знает про базу знаний и промпты: вопрос уходит в ml-service
- * (MlServiceClient), здесь — только сессии, история и заявки в Postgres.
- * История ВСЕХ сессий хранится, включая диалоги без заявки (кейс, п.5).
- */
+import java.time.Instant;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.UUID;
+
 @Service
+@RequiredArgsConstructor
 public class ChatService {
+    private final Logger log = LoggerFactory.getLogger(ChatService.class);
+    private final DialogSessionRepository dialogSessionRepository;
+    private final ChatMessageRepository chatMessageRepository;
+    private final MlServiceClient mlServiceClient;
 
-    /** Новая сессия диалога (кнопка «Новый диалог» — полный сброс контекста). */
+    private static final String ML_ERROR_REPLY =
+            "Извините, сейчас не могу ответить. Попробуйте ещё раз или оставьте заявку — поможет специалист.";
+
+    @Transactional
     public UUID newSession() {
-        throw new NotReadyException("ChatService.newSession", "Вадим", "3.2");
+        log.info("called method newSession");
+
+        DialogSession session = new DialogSession(UUID.randomUUID(), Instant.now(), false);
+        dialogSessionRepository.save(session);
+
+        return session.getId();
     }
 
-    /** Вопрос пользователя -> ml-service -> сохранение реплик -> ответ фронту. */
     public ChatResponse sendMessage(UUID sessionId, String question) {
-        throw new NotReadyException("ChatService.sendMessage", "Вадим", "3.2");
+        log.info("called method sendMessage");
+
+        if (question == null || question.isBlank()) {
+            throw new IllegalArgumentException("Question must not be empty");
+        }
+
+        findSession(sessionId);
+
+        List<MessageDto> history = chatMessageRepository
+                .findBySessionIdOrderByCreatedAtAscIdAsc(sessionId)
+                .stream()
+                .map(message -> new MessageDto(message.getRole(), message.getContent()))
+                .toList();
+
+        chatMessageRepository.save(new ChatMessage(
+                null,
+                sessionId,
+                "user",
+                question,
+                Instant.now()
+        ));
+
+        ChatResponse response;
+        try {
+            response = mlServiceClient.answer(new ChatRequest(question, history));
+        } catch (RuntimeException e) {
+            log.error("ml-service failed: {}", e.getMessage());
+            response = new ChatResponse(ML_ERROR_REPLY, "ERROR", List.of(), 0.0, 0L, null);
+        }
+
+        chatMessageRepository.save(new ChatMessage(
+                null,
+                sessionId,
+                "assistant",
+                response.text(),
+                Instant.now()
+        ));
+
+        return response;
     }
 
-    /** История сессии для восстановления чата на фронтенде. */
+    @Transactional(readOnly = true)
     public List<MessageDto> history(UUID sessionId) {
-        throw new NotReadyException("ChatService.history", "Вадим", "3.2");
+        log.info("called method history");
+
+        findSession(sessionId);
+
+        return chatMessageRepository.findBySessionIdOrderByCreatedAtAscIdAsc(sessionId)
+                .stream()
+                .map(message -> new MessageDto(message.getRole(), message.getContent()))
+                .toList();
     }
 
-    /** Сохранение заявки менеджеру (ФИО, телефон, компания, резюме диалога). */
-    public void saveLead(UUID sessionId, LeadDto lead) {
-        throw new NotReadyException("ChatService.saveLead", "Вадим", "3.2");
+    @Transactional(readOnly = true)
+    public List<SessionDto> findAllSessions() {
+        log.info("called method findAllSessions");
+
+        return dialogSessionRepository.findAllByOrderByCreatedAtDesc()
+                .stream()
+                .map(session -> new SessionDto(
+                        session.getId(),
+                        session.getCreatedAt(),
+                        chatMessageRepository.countBySessionId(session.getId()),
+                        session.isLeadSubmitted()
+                ))
+                .toList();
+    }
+
+    private DialogSession findSession(UUID sessionId) {
+        return dialogSessionRepository.findById(sessionId).orElseThrow(
+                () -> new NoSuchElementException("Session with id " + sessionId + " not found")
+        );
     }
 }
