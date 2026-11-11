@@ -80,9 +80,16 @@ GET /api/sessions/{id}
 Ответ 200:
 
     [
-      {"role": "user", "content": "Выросли счета за электричество"},
-      {"role": "assistant", "content": "Уточните, у вас производство или офис?"}
+      {"role": "user", "content": "Выросли счета за электричество",
+       "action": null, "sources": [], "latencyMs": null, "confidence": null},
+      {"role": "assistant", "content": "Уточните, у вас производство или офис?",
+       "action": "CLARIFY", "sources": ["10-energy/11-price-categories.md"],
+       "latencyMs": 1240, "confidence": 0.61}
     ]
+
+Поля action, sources, latencyMs и confidence заполнены только у ответов
+ассистента. По ним фронтенд показывает режим отладки, и они сохраняются,
+поэтому отладка работает и после перезагрузки страницы.
 
 Нужно фронтенду, чтобы восстановить чат после перезагрузки страницы.
 Ошибки: 404 - сессии нет.

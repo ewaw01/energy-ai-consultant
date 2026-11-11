@@ -4,6 +4,7 @@ import com.energy.consultant.client.MlServiceClient;
 import com.energy.consultant.client.dto.MlServiceResponse;
 import com.energy.consultant.dto.ChatRequest;
 import com.energy.consultant.dto.ChatResponse;
+import com.energy.consultant.dto.HistoryMessageDto;
 import com.energy.consultant.dto.MessageDto;
 import com.energy.consultant.dto.SessionDto;
 import com.energy.consultant.entity.ChatMessage;
@@ -62,7 +63,11 @@ public class ChatService {
                 sessionId,
                 "user",
                 question,
-                Instant.now()
+                Instant.now(),
+                null,
+                null,
+                null,
+                null
         ));
 
         ChatResponse response;
@@ -78,21 +83,32 @@ public class ChatService {
                 sessionId,
                 "assistant",
                 response.text(),
-                Instant.now()
+                Instant.now(),
+                response.action(),
+                String.join("\n", response.sources()),
+                response.latencyMs(),
+                response.confidence()
         ));
 
         return response;
     }
 
     @Transactional(readOnly = true)
-    public List<MessageDto> history(UUID sessionId) {
+    public List<HistoryMessageDto> history(UUID sessionId) {
         log.info("called method history");
 
         findSession(sessionId);
 
         return chatMessageRepository.findBySessionIdOrderByCreatedAtAscIdAsc(sessionId)
                 .stream()
-                .map(message -> new MessageDto(message.getRole(), message.getContent()))
+                .map(message -> new HistoryMessageDto(
+                        message.getRole(),
+                        message.getContent(),
+                        message.getAction(),
+                        splitSources(message.getSources()),
+                        message.getLatencyMs(),
+                        message.getConfidence()
+                ))
                 .toList();
     }
 
@@ -126,5 +142,12 @@ public class ChatService {
                 response.latencyMs(),
                 response.lead()
         );
+    }
+
+    private List<String> splitSources(String sources) {
+        if (sources == null || sources.isBlank()) {
+            return List.of();
+        }
+        return List.of(sources.split("\n"));
     }
 }

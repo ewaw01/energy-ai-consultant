@@ -35,4 +35,16 @@ public class ChatMessage {
 
     @Column(name = "created_at")
     private Instant createdAt;
+
+    @Column(name = "action")
+    private String action;
+
+    @Column(name = "sources", length = 4000)
+    private String sources;
+
+    @Column(name = "latency_ms")
+    private Long latencyMs;
+
+    @Column(name = "confidence")
+    private Double confidence;
 }

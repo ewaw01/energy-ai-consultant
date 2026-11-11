@@ -1,8 +1,8 @@
 package com.energy.consultant.controller;
 
 import com.energy.consultant.dto.ChatResponse;
+import com.energy.consultant.dto.HistoryMessageDto;
 import com.energy.consultant.dto.LeadDto;
-import com.energy.consultant.dto.MessageDto;
 import com.energy.consultant.dto.QuestionRequest;
 import com.energy.consultant.service.ChatService;
 import com.energy.consultant.service.LeadService;
@@ -45,7 +45,7 @@ public class ChatController {
     }
 
     @GetMapping("/sessions/{id}")
-    public ResponseEntity<List<MessageDto>> history(@PathVariable UUID id) {
+    public ResponseEntity<List<HistoryMessageDto>> history(@PathVariable UUID id) {
         log.info("called method history");
 
         return ResponseEntity.ok().body(chatService.history(id));
