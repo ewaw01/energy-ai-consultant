@@ -16,6 +16,6 @@ jobs:
       - name: Синтаксис корневых .py (то, что уйдёт в сабмит)
         run: python -m compileall -q *.py ml-service/main.py
       - name: Зависимости для тестов
-        run: pip install pytest httpx
+        run: pip install pytest httpx rank-bm25
       - name: Тесты каркаса (без базы знаний и модели)
         run: python -m pytest tests/ -q
