@@ -4,12 +4,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 
 import java.time.LocalDateTime;
 import java.util.NoSuchElementException;
+import java.util.stream.Collectors;
 
 @ControllerAdvice
 public class GlobalExceptionHandler {
@@ -44,7 +46,6 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({
             IllegalArgumentException.class,
             IllegalStateException.class,
-            MethodArgumentNotValidException.class,
     })
     public ResponseEntity<ErrorResponseDto> handleBadRequest(Exception e) {
         log.error("Bad request: {}", e.getMessage());
@@ -53,6 +54,35 @@ public class GlobalExceptionHandler {
                 new ErrorResponseDto(
                         "Bad request",
                         e.getMessage(),
+                        LocalDateTime.now()
+                )
+        );
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ErrorResponseDto> handleValidation(MethodArgumentNotValidException e) {
+        String details = e.getBindingResult().getFieldErrors().stream()
+                .map(error -> error.getField() + ": " + error.getDefaultMessage())
+                .collect(Collectors.joining("; "));
+        log.error("Validation failed: {}", details);
+
+        return ResponseEntity.badRequest().body(
+                new ErrorResponseDto(
+                        "Bad request",
+                        details,
+                        LocalDateTime.now()
+                )
+        );
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponseDto> handleUnreadable(HttpMessageNotReadableException e) {
+        log.error("Malformed json: {}", e.getMessage());
+
+        return ResponseEntity.badRequest().body(
+                new ErrorResponseDto(
+                        "Malformed json",
+                        "Request body is not valid json",
                         LocalDateTime.now()
                 )
         );
