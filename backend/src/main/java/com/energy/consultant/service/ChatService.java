@@ -1,6 +1,7 @@
 package com.energy.consultant.service;
 
 import com.energy.consultant.client.MlServiceClient;
+import com.energy.consultant.client.dto.MlServiceResponse;
 import com.energy.consultant.dto.ChatRequest;
 import com.energy.consultant.dto.ChatResponse;
 import com.energy.consultant.dto.MessageDto;
@@ -66,7 +67,7 @@ public class ChatService {
 
         ChatResponse response;
         try {
-            response = mlServiceClient.answer(new ChatRequest(question, history));
+            response = toChatResponse(mlServiceClient.answer(new ChatRequest(question, history)));
         } catch (RuntimeException e) {
             log.error("ml-service failed: {}", e.getMessage());
             response = new ChatResponse(ML_ERROR_REPLY, "ERROR", List.of(), 0.0, 0L, null);
@@ -113,6 +114,17 @@ public class ChatService {
     private DialogSession findSession(UUID sessionId) {
         return dialogSessionRepository.findById(sessionId).orElseThrow(
                 () -> new NoSuchElementException("Session with id " + sessionId + " not found")
+        );
+    }
+
+    private ChatResponse toChatResponse(MlServiceResponse response) {
+        return new ChatResponse(
+                response.text(),
+                response.action(),
+                response.sources() == null ? List.of() : response.sources(),
+                response.confidence(),
+                response.latencyMs(),
+                response.lead()
         );
     }
 }

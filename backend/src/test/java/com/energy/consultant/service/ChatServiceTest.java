@@ -1,6 +1,7 @@
 package com.energy.consultant.service;
 
 import com.energy.consultant.client.MlServiceClient;
+import com.energy.consultant.client.dto.MlServiceResponse;
 import com.energy.consultant.dto.ChatRequest;
 import com.energy.consultant.dto.ChatResponse;
 import com.energy.consultant.dto.SessionDto;
@@ -62,12 +63,13 @@ class ChatServiceTest {
         Mockito.when(chatMessageRepository.findBySessionIdOrderByCreatedAtAscIdAsc(sessionId))
                 .thenReturn(List.of());
         Mockito.when(mlServiceClient.answer(Mockito.any(ChatRequest.class)))
-                .thenReturn(new ChatResponse("Ответ", "ANSWER", List.of("23-solar.md"), 0.8, 120L, null));
+                .thenReturn(new MlServiceResponse("Ответ", "ANSWER", List.of("23-solar.md"), 0.8, 120L, null));
 
         ChatResponse response = chatService.sendMessage(sessionId, "Можно ли поставить панели на фасад?");
 
         assertEquals("Ответ", response.text());
         assertEquals("ANSWER", response.action());
+        assertEquals(120L, response.latencyMs());
         Mockito.verify(chatMessageRepository, Mockito.times(2)).save(Mockito.any(ChatMessage.class));
     }
 
