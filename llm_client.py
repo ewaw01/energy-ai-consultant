@@ -9,19 +9,35 @@
 - реранкер:   POST /rerank (модель Qwen3 Reranker 8B, необязателен);
 - на 429 / 5xx / тайм-аут — ограниченное число повторов с паузой (§9);
 - значения ключей не сохранять в коде, файлах и логах.
+
+Локальная разработка (D-12): любой OpenAI-совместимый endpoint, например
+Cloud.ru Evolution Foundation Models — пример в .env.example.
 """
 
 from __future__ import annotations
 
+import math
 import os
+import time
 from dataclasses import dataclass
 
-from _stub import not_ready
+import httpx
+
+DEFAULT_TIMEOUT = 90.0
+MAX_RETRIES = 3
+RETRY_PAUSE = 0.5
 
 
 def _env(name: str, default: str = "") -> str:
     value = os.getenv(name, "").strip()
     return default if not value or value == name else value
+
+
+def _number(name: str, default, lower, upper, kind=int):
+    try:
+        return max(lower, min(upper, kind(_env(name))))
+    except ValueError:
+        return default
 
 
 @dataclass(frozen=True)
@@ -39,10 +55,54 @@ class ModelConfig:
     top_k: int
     reranker_top_n: int
 
+    @property
+    def ready(self) -> bool:
+        """Достаточно ли данных для обращения к API (адрес и ключ)."""
+        return bool(self.base_url and self.api_key)
+
 
 def load_config() -> ModelConfig:
     """Читает переменные окружения платформы (LLM_* с альтернативами OPENAI_*/GEN_*)."""
-    not_ready("llm_client.load_config", "Соня", "1.4")
+    base_url = (_env("LLM_BASE_URL") or _env("BASE_URL") or _env("OPENAI_BASE_URL")).rstrip("/")
+    api_key = _env("LLM_API_KEY") or _env("OPENAI_API_KEY")
+    return ModelConfig(
+        base_url=base_url,
+        api_key=api_key,
+        llm_model=_env("LLM_MODEL") or _env("GEN_MODEL") or _env("OPENAI_MODEL", "qwen/qwen3.8-27b"),
+        emb_model=_env("EMB_MODEL", "baai/bge-m3"),
+        reranker_model=_env("RERANKER_MODEL", "qwen/qwen3-reranker-8b"),
+        temperature=_number("TEMPERATURE", 0.0, 0.0, 2.0, float),
+        max_tokens=_number("MAX_TOKENS", 2048, 128, 8192),
+        max_workers=_number("MAX_WORKERS", 3, 1, 8),
+        top_k=_number("TOP_K", 8, 1, 30),
+        reranker_top_n=_number("RERANKER_TOP_N", 4, 1, 30),
+    )
+
+
+def _post(client: httpx.Client, config: ModelConfig, endpoint: str, body: dict) -> dict:
+    """POST с повторами на 429/5xx/сетевых ошибках (регламент §9)."""
+    if not config.ready:
+        raise RuntimeError("LLM_BASE_URL/LLM_API_KEY не заданы (см. .env.example)")
+    last_exc: Exception | None = None
+    for attempt in range(MAX_RETRIES):
+        try:
+            response = client.post(
+                config.base_url + endpoint,
+                headers={"Authorization": "Bearer " + config.api_key},
+                json=body,
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as exc:
+            last_exc = exc
+            # 4xx (кроме 429) — повторять бессмысленно
+            if exc.response.status_code < 500 and exc.response.status_code != 429:
+                raise RuntimeError(f"LLM API {endpoint}: HTTP {exc.response.status_code}") from exc
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+        if attempt < MAX_RETRIES - 1:
+            time.sleep(RETRY_PAUSE * (attempt + 1))
+    raise RuntimeError(f"LLM API {endpoint}: не отвечает после {MAX_RETRIES} попыток") from last_exc
 
 
 def chat(config: ModelConfig, messages: list[dict], *, max_tokens: int | None = None) -> str:
@@ -51,12 +111,35 @@ def chat(config: ModelConfig, messages: list[dict], *, max_tokens: int | None = 
     Возвращает текст ответа. При ошибках сети/5xx/429 — повторы с паузой,
     при окончательной неудаче бросает RuntimeError (engine превратит в fallback).
     """
-    not_ready("llm_client.chat", "Соня", "1.4")
+    payload = {
+        "model": config.llm_model,
+        "temperature": config.temperature,
+        "max_tokens": max_tokens or config.max_tokens,
+        "messages": messages,
+    }
+    with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+        result = _post(client, config, "/chat/completions", payload)
+    answer = result["choices"][0]["message"].get("content", "")
+    if not isinstance(answer, str) or not answer.strip():
+        raise RuntimeError("LLM вернула пустой ответ")
+    return answer
 
 
 def embed(config: ModelConfig, texts: list[str]) -> list[list[float]]:
     """Эмбеддинги текстов (BAAI/bge-m3). Вектора нормализуются."""
-    not_ready("llm_client.embed", "Соня", "1.4")
+    if not texts:
+        return []
+    with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+        result = _post(client, config, "/embeddings", {"model": config.emb_model, "input": texts})
+    vectors: list[list[float] | None] = [None] * len(texts)
+    for i, item in enumerate(result["data"]):
+        pos = int(item.get("index", i))
+        raw = [float(x) for x in item["embedding"]]
+        norm = math.sqrt(sum(x * x for x in raw)) or 1.0
+        vectors[pos] = [x / norm for x in raw]
+    if any(v is None for v in vectors):
+        raise RuntimeError("Эмбеддер вернул не все векторы")
+    return vectors  # type: ignore[return-value]
 
 
 def rerank(config: ModelConfig, query: str, documents: list[str], top_n: int) -> list[int]:
@@ -64,4 +147,15 @@ def rerank(config: ModelConfig, query: str, documents: list[str], top_n: int) ->
 
     Необязательный этап: при ошибке реранкера вызывающий код продолжает без него.
     """
-    not_ready("llm_client.rerank", "Соня", "1.4")
+    if not documents:
+        return []
+    body = {
+        "model": config.reranker_model,
+        "query": query,
+        "documents": documents,
+        "top_n": min(top_n, len(documents)),
+    }
+    with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+        result = _post(client, config, "/rerank", body)
+    entries = result.get("results", result.get("data", []))
+    return [int(item["index"]) for item in entries]
