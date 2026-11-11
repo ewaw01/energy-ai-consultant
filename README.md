@@ -77,7 +77,7 @@ make submit # ZIP для платформы: корневые .py + requirements
 - `docs/organizers.md` — ответы и уточнения организаторов;
 - `docs/research/site-energytool.md` — разбор сайта Energytool: стиль,
   продукты, цифры и кейсы для фронтенда и презентации;
-- `docs/decisions.txt` — журнал решений D-01…D-12 (ведёт Вика);
+- `docs/decisions.txt` — журнал решений D-01…D-16 + лог сабмитов (ведёт Вика);
 - `docs/api.txt` — HTTP API сайта (детализирует Вадим, задача 3.2);
 - `PROJECT-STRUCTURE.txt` — карта репозитория.
 
