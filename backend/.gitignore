@@ -31,3 +31,6 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Локальный профиль с паролем БД ###
+src/main/resources/application-local.properties
