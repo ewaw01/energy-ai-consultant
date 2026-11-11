@@ -4,6 +4,7 @@ import com.energy.consultant.dto.LeadDto;
 import com.energy.consultant.dto.LeadResponseDto;
 import com.energy.consultant.entity.DialogSession;
 import com.energy.consultant.entity.Lead;
+import com.energy.consultant.exception.LeadAlreadyExistsException;
 import com.energy.consultant.repository.DialogSessionRepository;
 import com.energy.consultant.repository.LeadRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -61,6 +62,20 @@ class LeadServiceTest {
         Mockito.when(dialogSessionRepository.findById(sessionId)).thenReturn(Optional.empty());
 
         assertThrows(NoSuchElementException.class, () -> leadService.saveLead(sessionId, leadDto));
+    }
+
+    @Test
+    @DisplayName("заявка - повторная отправка запрещена")
+    void saveLead_AlreadyExists_ThrowsException() {
+        UUID sessionId = UUID.randomUUID();
+        DialogSession session = new DialogSession(sessionId, Instant.now(), true);
+        LeadDto leadDto = new LeadDto("Иван Иванов", "+7 900 000-00-00", "ООО Ромашка", "Резюме диалога");
+
+        Mockito.when(dialogSessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        Mockito.when(leadRepository.existsBySessionId(sessionId)).thenReturn(true);
+
+        assertThrows(LeadAlreadyExistsException.class, () -> leadService.saveLead(sessionId, leadDto));
+        Mockito.verify(leadRepository, Mockito.never()).save(Mockito.any(Lead.class));
     }
 
     @Test

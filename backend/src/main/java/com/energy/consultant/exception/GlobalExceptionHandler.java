@@ -100,4 +100,17 @@ public class GlobalExceptionHandler {
                 )
         );
     }
+
+    @ExceptionHandler(LeadAlreadyExistsException.class)
+    public ResponseEntity<ErrorResponseDto> handleLeadExists(LeadAlreadyExistsException e) {
+        log.error("LeadAlreadyExistsException: {}", e.getMessage());
+
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                new ErrorResponseDto(
+                        "Lead already exists",
+                        e.getMessage(),
+                        LocalDateTime.now()
+                )
+        );
+    }
 }

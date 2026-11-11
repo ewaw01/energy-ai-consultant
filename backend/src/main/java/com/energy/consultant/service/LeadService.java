@@ -4,6 +4,7 @@ import com.energy.consultant.dto.LeadDto;
 import com.energy.consultant.dto.LeadResponseDto;
 import com.energy.consultant.entity.DialogSession;
 import com.energy.consultant.entity.Lead;
+import com.energy.consultant.exception.LeadAlreadyExistsException;
 import com.energy.consultant.repository.DialogSessionRepository;
 import com.energy.consultant.repository.LeadRepository;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,10 @@ public class LeadService {
         DialogSession session = dialogSessionRepository.findById(sessionId).orElseThrow(
                 () -> new NoSuchElementException("Session with id " + sessionId + " not found")
         );
+
+        if (leadRepository.existsBySessionId(sessionId)) {
+            throw new LeadAlreadyExistsException("Lead for session " + sessionId + " already exists");
+        }
 
         Lead lead = new Lead(
                 null,
