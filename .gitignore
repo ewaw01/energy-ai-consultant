@@ -33,9 +33,11 @@ submission*.zip
 eval_results/
 *.log
 
-# Материалы кейса
-# data/*.zip
-# data/*.md
+# Материалы кейса: база знаний и выгрузки НЕ коммитим, пока Вика не примет
+# обратное решение (открытый вопрос в docs/decisions.txt). Демо-CSV в
+# data/demo/ под это правило не попадают — они нужны тестам и eval.
+data/*.zip
+data/*.md
 
 # IDE
 .idea/
