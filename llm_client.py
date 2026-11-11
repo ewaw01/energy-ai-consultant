@@ -40,6 +40,10 @@ def _number(name: str, default, lower, upper, kind=int):
         return default
 
 
+def _flag(name: str) -> bool:
+    return _env(name).lower() in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class ModelConfig:
     """Конфигурация доступа к прокси платформы. Собирается только из окружения."""
@@ -54,6 +58,10 @@ class ModelConfig:
     max_workers: int
     top_k: int
     reranker_top_n: int
+    # Отключать ли reasoning-режим у Qwen (chat_template_kwargs.enable_thinking=false).
+    # Локально на Cloud.ru экономит время и токены; по умолчанию выключено,
+    # чтобы не менять поведение на прокси платформы (D-15).
+    disable_thinking: bool = False
 
     @property
     def ready(self) -> bool:
@@ -76,6 +84,7 @@ def load_config() -> ModelConfig:
         max_workers=_number("MAX_WORKERS", 3, 1, 8),
         top_k=_number("TOP_K", 8, 1, 30),
         reranker_top_n=_number("RERANKER_TOP_N", 4, 1, 30),
+        disable_thinking=_flag("DISABLE_THINKING"),
     )
 
 
@@ -117,6 +126,10 @@ def chat(config: ModelConfig, messages: list[dict], *, max_tokens: int | None = 
         "max_tokens": max_tokens or config.max_tokens,
         "messages": messages,
     }
+    if config.disable_thinking:
+        # Qwen с Reasoning: без этого флага модель тратит сотни скрытых
+        # токенов на «рассуждения» — медленнее и дороже (D-15).
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
         result = _post(client, config, "/chat/completions", payload)
     answer = result["choices"][0]["message"].get("content", "")
