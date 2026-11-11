@@ -4,3 +4,5 @@ fastapi==0.143.2
 uvicorn==0.54.0
 pydantic==2.14.2
 httpx==0.28.1
+rank-bm25==0.2.2
+numpy==2.2.6
