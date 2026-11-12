@@ -14,7 +14,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,6 +62,33 @@ _INDEX: retrieval.Index | None = None
 # Сколько последних реплик истории передаём в генерацию (контроль контекста).
 HISTORY_LIMIT = 10
 
+# --- Ветвление action (задача 2.2) ---
+# Пороги силы совпадения с базой (см. retrieval.Index.assess). Наружу можно
+# вынести в env при тюнинге (задача 4.2) — пока константы, подобраны
+# консервативно: HANDOFF только при полном промахе поиска.
+HANDOFF_COS = 0.35   # ниже — в базе точно ничего нет -> честный отказ
+CLARIFY_COS = 0.50   # нашлось, но слабо -> помечаем ответ как уточняющий
+
+# Детектор готовности оставить заявку (LEAD_FORM). Срабатывает на контакты
+# или явное согласие на связь — НЕ на любое упоминание слова «телефон»
+# (демо-кейс №18: отказ от контактов не должен включать LEAD_FORM).
+_PHONE = re.compile(r"(?:\+7|8)[\s\-(]*\d{3}[\s\-)]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}")
+_AGREEMENT = re.compile(
+    r"(перезвоните|позвоните|свяжитесь|созвонимся|жду звонка|"
+    r"оставляю\s+(номер|телефон|контакты)|мой\s+номер|записывайте)",
+    re.IGNORECASE,
+)
+_NAME = re.compile(r"меня\s+зовут", re.IGNORECASE)
+_COMPANY = re.compile(r"\b(ООО|ИП|АО|ПАО|ЗАО)\b")
+
+
+def _lead_detected(dialog_text: str, last_user: str) -> bool:
+    """Клиент дал контакты или явно согласился на связь."""
+    if _PHONE.search(dialog_text):
+        return True
+    return bool(_AGREEMENT.search(last_user) and
+                (_NAME.search(dialog_text) or _COMPANY.search(dialog_text)))
+
 
 def _get_config() -> llm_client.ModelConfig:
     global _CONFIG
@@ -97,13 +126,34 @@ def _retrieval_query(question: str, history: list[Message]) -> str:
     return "\n".join(parts)
 
 
-def _pipeline(question: str, history: list[Message]) -> Answer:
-    """Конвейер: retrieval -> промпт -> генерация -> Answer.
+def _build_lead(config: llm_client.ModelConfig, history_dicts: list[dict]) -> dict:
+    """Резюме заявки вторым вызовом модели (задача 2.3, контракт §4).
 
-    Реализовано (1.5): поиск фрагментов -> prompts.build_answer_prompt ->
-    llm_client.chat -> Answer(action=ANSWER, sources=использованные документы).
-    Дальше по плану: ветвление ANSWER/CLARIFY/HANDOFF по уверенности (2.2),
-    сбор заявки и резюме диалога (2.3).
+    Просим строгий JSON; если модель вернула не-JSON — кладём сырой текст
+    в summary: заявка без структуры лучше, чем без резюме. Любая ошибка
+    гасится вызывающим кодом (answer() не падает никогда).
+    """
+    raw = llm_client.chat(config, prompts.build_lead_summary_prompt(history_dicts),
+                          max_tokens=512)
+    try:
+        lead = json.loads(raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```"))
+        if not isinstance(lead, dict):
+            raise ValueError("не объект")
+    except (ValueError, json.JSONDecodeError):
+        lead = {"summary": raw.strip()}
+    lead = {k: (str(v).strip() if v is not None else "") for k, v in lead.items()}
+    lead.setdefault("summary", "")
+    return lead
+
+
+def _pipeline(question: str, history: list[Message]) -> Answer:
+    """Конвейер: retrieval -> ветвление -> промпт -> генерация -> Answer.
+
+    1.5: поиск фрагментов -> build_answer_prompt -> chat -> Answer.
+    2.2: ветвление action — HANDOFF при полном промахе поиска (честный
+    отказ без генерации), CLARIFY при слабом совпадении, LEAD_FORM при
+    контактах/согласии на связь, иначе ANSWER.
+    2.3: при LEAD_FORM — резюме диалога вторым вызовом модели (Answer.lead).
     """
     config = _get_config()
     if not config.ready:
@@ -111,16 +161,39 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
                        "(локально — см. .env.example; на платформе подставляются сами)")
 
     index = _get_index(config)
-    chunks = index.search(_retrieval_query(question, history), config)
-    fragments = [f"[{c.doc_name}]\n{c.text}" for c in chunks]
+    query = _retrieval_query(question, history)
+    chunks = index.search(query, config)
+    bm25_positive, cosine_top = index.assess(query, config)
+
+    dialog_text = "\n".join([m.content for m in history] + [question])
     history_dicts = [{"role": m.role, "content": m.content} for m in history[-HISTORY_LIMIT:]]
+    sources = sorted({c.doc_name for c in chunks})
+
+    # Полный промах поиска и заявкой тут не пахнет -> честный отказ
+    # без генерации (ограничение 3 кейса: не выдумывать).
+    out_of_scope = bm25_positive == 0 and cosine_top < HANDOFF_COS
+    lead_wanted = _lead_detected(dialog_text, question)
+    if out_of_scope and not lead_wanted:
+        return Answer(text=prompts.OUT_OF_SCOPE_REPLY, action="HANDOFF",
+                      sources=[], confidence=0.2)
+
+    fragments = [f"[{c.doc_name}]\n{c.text}" for c in chunks]
     messages = prompts.build_answer_prompt(question, history_dicts, fragments)
     text = llm_client.chat(config, messages)
 
-    sources = sorted({c.doc_name for c in chunks})
-    # Уверенность v0 — константа-эвристика; настоящая оценка — задача 2.2.
-    return Answer(text=text, action="ANSWER", sources=sources,
-                  confidence=0.8 if chunks else 0.3)
+    action, confidence = "ANSWER", 0.8
+    lead: dict | None = None
+    if lead_wanted:
+        action, confidence = "LEAD_FORM", 0.9
+        try:
+            lead = _build_lead(config, history_dicts + [{"role": "user", "content": question}])
+        except Exception:
+            lead = None  # заявка без резюме не блокирует ответ
+    elif cosine_top >= 0 and cosine_top < CLARIFY_COS:
+        action, confidence = "CLARIFY", 0.45
+
+    return Answer(text=text, action=action, sources=sources,
+                  confidence=confidence, lead=lead)
 
 
 def answer(question: str, history: list[Message] | None = None) -> Answer:

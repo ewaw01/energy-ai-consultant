@@ -22,14 +22,19 @@ from __future__ import annotations
 
 import csv
 import os
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from engine import FALLBACK_REPLY, answer
+from engine import FALLBACK_REPLY, Message, answer
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 MAX_ANSWER_LEN = 10_000
+
+# Метки реплик в диалоговых кейсах платформы (задача 2.4).
+_SPEAKER = re.compile(r"^\s*(Пользователь|Ассистент)\s*:\s*(.*)$")
+_ROLES = {"Пользователь": "user", "Ассистент": "assistant"}
 
 
 def find_file(*names: str) -> Path:
@@ -52,10 +57,30 @@ def parse_history(question: str) -> tuple[str, list]:
 
     Владелец — Соня (задача 2.4). Диалоговые кейсы выглядят как
     "Пользователь: ...\nАссистент: ...\nПользователь: <последняя реплика>".
-    Возвращает (последняя_реплика, [Message, ...]).
-    Пока возвращает вопрос как есть с пустой историей.
+    Реплика может занимать несколько строк: текст до следующей метки.
+    Возвращает (последняя_реплика, [Message, ...]). Если меток нет или
+    диалог не заканчивается репликой пользователя — вопрос как есть,
+    история пустая (безопасный вариант: ничего не теряем).
     """
-    return question, []
+    segments: list[tuple[str, str]] = []
+    current_role: str | None = None
+    buf: list[str] = []
+    for line in question.split("\n"):
+        marker = _SPEAKER.match(line)
+        if marker:
+            if current_role is not None:
+                segments.append((current_role, "\n".join(buf).strip()))
+            current_role = _ROLES[marker.group(1)]
+            buf = [marker.group(2)]
+        elif current_role is not None:
+            buf.append(line)
+    if current_role is not None:
+        segments.append((current_role, "\n".join(buf).strip()))
+
+    if len(segments) < 2 or segments[-1][0] != "user" or not segments[-1][1]:
+        return question, []
+    history = [Message(role=role, content=text) for role, text in segments[:-1] if text]
+    return segments[-1][1], history
 
 
 def work(question_id: str, question: str) -> tuple[str, str]:
