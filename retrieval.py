@@ -223,6 +223,26 @@ class Index:
 
         return candidates[:limit]
 
+    def assess(self, query: str, config: llm_client.ModelConfig) -> tuple[int, float]:
+        """Сила совпадения запроса с базой (задача 2.2, ветвление action).
+
+        Возвращает (bm25_positive, cosine_top):
+        - bm25_positive — сколько чанков набрали BM25-скор > 0; 0 означает,
+          что лексически запрос с базой не пересекается вообще;
+        - cosine_top — максимальный косинус по эмбеддингам, -1.0, если
+          вектора недоступны (тогда судим только по BM25).
+        """
+        scores = self._bm25.get_scores(_words(query))
+        bm25_positive = sum(1 for s in scores if s > 0)
+        cosine_top = -1.0
+        if self._vectors is not None and config.ready:
+            try:
+                query_vec = llm_client.embed(config, [query])[0]
+                cosine_top = max(_cosine_scores(query_vec, self._vectors))
+            except Exception:
+                cosine_top = -1.0
+        return bm25_positive, cosine_top
+
 
 def build_index(chunks: list[Chunk], config: llm_client.ModelConfig) -> Index:
     """Строит поисковый индекс: BM25 + векторный (эмбеддинги bge-m3).
