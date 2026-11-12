@@ -33,13 +33,17 @@ def _ready_config() -> llm_client.ModelConfig:
 class _FakeIndex:
     """Индекс-подмена: отдаёт фиксированные чанки, запоминает запрос."""
 
-    def __init__(self, chunks: list[Chunk]):
+    def __init__(self, chunks: list[Chunk], assessment=(10, 0.9)):
         self._chunks = chunks
+        self._assessment = assessment
         self.queries: list[str] = []
 
     def search(self, query, config, top_k=None):
         self.queries.append(query)
         return self._chunks
+
+    def assess(self, query, config):
+        return self._assessment
 
 
 FAKE_CHUNKS = [
@@ -48,9 +52,10 @@ FAKE_CHUNKS = [
 ]
 
 
-def _patch_pipeline(monkeypatch, chunks=FAKE_CHUNKS, reply="Ответ из модели"):
+def _patch_pipeline(monkeypatch, chunks=FAKE_CHUNKS, reply="Ответ из модели",
+                    assessment=(10, 0.9)):
     """Подменяет конфиг, индекс и генерацию. Возвращает фейковый индекс."""
-    index = _FakeIndex(chunks)
+    index = _FakeIndex(chunks, assessment)
     monkeypatch.setattr(engine, "_get_config", lambda: _ready_config())
     monkeypatch.setattr(engine, "_get_index", lambda config: index)
     monkeypatch.setattr(llm_client, "chat", lambda config, messages, **kw: reply)
