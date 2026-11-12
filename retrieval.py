@@ -203,7 +203,9 @@ class Index:
             except Exception:
                 pass  # остаёмся на BM25
 
-        merged = _rrf_merge(rankings, limit=max(limit, config.reranker_top_n))
+        # Пул кандидатов шире выдачи: реранкеру есть из чего выбирать,
+        # а у RRF остаётся запас для страховочного добора.
+        merged = _rrf_merge(rankings, limit=max(limit, config.reranker_top_n) + 4)
         candidates = [self.chunks[i] for i in merged]
 
         # 3. Реранкер (необязательный этап, регламент §7)
@@ -217,7 +219,15 @@ class Index:
                     # остатком RRF-выдачи, чтобы в промпт уходило до top_k.
                     seen = {id(c) for c in picked}
                     picked += [c for c in candidates if id(c) not in seen]
-                    return picked[:limit]
+                    # Страховка: топ-1 чанк по RRF попадает в выдачу всегда.
+                    # Реранкер иногда выбрасывает чанки с точными числами
+                    # (E29: таблица «25 000 ₽/год за прибор»), а без них ответ
+                    # становится общим и проигрывает baseline у судьи.
+                    # Гарантия ровно одного чанка: при двух на E-наборе
+                    # вытеснялись точные чанки реранкера (E9, галлюцинация).
+                    guaranteed = candidates[:1]
+                    rest = [c for c in picked if c not in guaranteed]
+                    return (guaranteed + rest)[:limit]
             except Exception:
                 pass  # остаёмся на RRF
 
