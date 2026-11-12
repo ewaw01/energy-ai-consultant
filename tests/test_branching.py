@@ -73,6 +73,20 @@ class TestLeadForm:
         result = engine.answer("Давайте созвонимся", history)
         assert result.action == "LEAD_FORM"
 
+    def test_old_lead_in_history_does_not_retrigger(self, monkeypatch):
+        """Заявка оформлена два хода назад: телефон в истории не должен
+        превращать каждый следующий вопрос в LEAD_FORM (дубли заявок на сайте)."""
+        _patch_pipeline(monkeypatch)
+        history = [
+            engine.Message("user", "Перезвоните: +7 900 123-45-67"),
+            engine.Message("assistant", "Передаю заявку менеджеру."),
+            engine.Message("user", "Спасибо, жду"),
+            engine.Message("assistant", "Хорошего дня!"),
+        ]
+        result = engine.answer("А сколько стоит платформа в месяц?", history)
+        assert result.action == "ANSWER"
+        assert result.lead is None
+
     def test_contact_refusal_stays_answer(self, monkeypatch):
         """Демо-кейс №18: отказ от контактов НЕ включает LEAD_FORM."""
         _patch_pipeline(monkeypatch)

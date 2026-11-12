@@ -82,12 +82,21 @@ _NAME = re.compile(r"меня\s+зовут", re.IGNORECASE)
 _COMPANY = re.compile(r"\b(ООО|ИП|АО|ПАО|ЗАО)\b")
 
 
-def _lead_detected(dialog_text: str, last_user: str) -> bool:
-    """Клиент дал контакты или явно согласился на связь."""
-    if _PHONE.search(dialog_text):
+def _lead_detected(user_messages: list[str]) -> bool:
+    """Клиент дал контакты или явно согласился на связь — в НЕДАВНИХ репликах.
+
+    Окно — две последние реплики пользователя, а не вся история: иначе после
+    оформления заявки телефон оставался бы в истории сессии, и каждый следующий
+    вопрос снова помечался бы LEAD_FORM (для сайта — лишние заявки-дубли).
+    """
+    if not user_messages:
+        return False
+    last = user_messages[-1]
+    recent = "\n".join(user_messages[-2:])
+    if _PHONE.search(last):
         return True
-    return bool(_AGREEMENT.search(last_user) and
-                (_NAME.search(dialog_text) or _COMPANY.search(dialog_text)))
+    return bool(_AGREEMENT.search(last) and
+                (_NAME.search(recent) or _COMPANY.search(recent) or _PHONE.search(recent)))
 
 
 def _get_config() -> llm_client.ModelConfig:
@@ -165,7 +174,7 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
     chunks = index.search(query, config)
     bm25_positive, cosine_top = index.assess(query, config)
 
-    dialog_text = "\n".join([m.content for m in history] + [question])
+    user_messages = [m.content for m in history if m.role == "user"] + [question]
     history_dicts = [{"role": m.role, "content": m.content} for m in history[-HISTORY_LIMIT:]]
     sources = sorted({c.doc_name for c in chunks})
 
@@ -173,7 +182,7 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
     # модель: мягкий отказ «ближайший ответ + специалист» из промпта
     # оценивается судьёй лучше фиксированной фразы (сабмит #6, -3.1).
     out_of_scope = bm25_positive == 0 and cosine_top < HANDOFF_COS
-    lead_wanted = _lead_detected(dialog_text, question)
+    lead_wanted = _lead_detected(user_messages)
 
     fragments = [f"[{c.doc_name}]\n{c.text}" for c in chunks]
     messages = prompts.build_answer_prompt(question, history_dicts, fragments)
