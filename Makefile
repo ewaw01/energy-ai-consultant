@@ -23,7 +23,9 @@ run-solution:
 # Сборка ZIP для платформы: ТОЛЬКО корневые .py и requirements.txt,
 # файлы в корне архива, без папок (регламент §4)
 submit:
-	rm -f submission.zip && zip submission.zip *.py requirements.txt
+	rm -f submission.zip && zip submission.zip \
+		_stub.py engine.py llm_client.py prompts.py retrieval.py solution.py \
+		requirements.txt
 
 # Локальный запуск ml-service (для отладки с бэкендом)
 run-ml:
