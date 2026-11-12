@@ -188,6 +188,20 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
     messages = prompts.build_answer_prompt(question, history_dicts, fragments)
     text = llm_client.chat(config, messages)
 
+    # Фактчек-проход вторым вызовом модели (задача 4.2). Эксперимент на
+    # E-наборе (5 прогонов x 36 вопросов): обе редакции проверяющего промпта
+    # дали результат ХУЖЕ, чем без прохода (мимо 38% -> 45%/41%) — модель
+    # портит хорошие ответы переписыванием. Выключен по умолчанию, включить
+    # можно VERIFY_ANSWERS=1 (decisions.txt, 13.11).
+    if os.getenv("VERIFY_ANSWERS", "0") != "0":
+        try:
+            checked = llm_client.chat(
+                config, prompts.build_verify_prompt(question, fragments, text))
+            if checked and checked.strip():
+                text = checked
+        except Exception:  # noqa: BLE001 — фактчек не должен ломать ответ
+            pass
+
     action, confidence = "ANSWER", 0.8
     lead: dict | None = None
     if lead_wanted:

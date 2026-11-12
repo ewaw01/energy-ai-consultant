@@ -54,7 +54,13 @@ FAKE_CHUNKS = [
 
 def _patch_pipeline(monkeypatch, chunks=FAKE_CHUNKS, reply="Ответ из модели",
                     assessment=(10, 0.9)):
-    """Подменяет конфиг, индекс и генерацию. Возвращает фейковый индекс."""
+    """Подменяет конфиг, индекс и генерацию. Возвращает фейковый индекс.
+
+    Фактчек-проход выключен: иначе он сдвигает последовательность вызовов
+    chat в тестах, считающих обращения (резюме заявки идёт вторым вызовом).
+    Поведение фактчека покрыто отдельным тестом.
+    """
+    monkeypatch.setenv("VERIFY_ANSWERS", "0")
     index = _FakeIndex(chunks, assessment)
     monkeypatch.setattr(engine, "_get_config", lambda: _ready_config())
     monkeypatch.setattr(engine, "_get_index", lambda config: index)
@@ -95,7 +101,8 @@ class TestPipelineHappyPath:
         engine.answer("вопрос два", history)
         roles = [m["role"] for m in captured["messages"]]
         assert roles[0] == "system"
-        assert captured["messages"][-1] == {"role": "user", "content": "вопрос два"}
+        assert captured["messages"][-1]["role"] == "user"
+        assert captured["messages"][-1]["content"].startswith("вопрос два")
         assert {"role": "assistant", "content": "ответ один"} in captured["messages"]
         assert "Фрагменты базы знаний" in captured["messages"][0]["content"]
 
@@ -148,5 +155,46 @@ class TestPromptAssembly:
             ["[doc.md]\nтекст фрагмента"])
         assert messages[0]["role"] == "system"
         assert "[doc.md]" in messages[0]["content"]
-        assert messages[-1] == {"role": "user", "content": "вопрос"}
+        assert messages[-1]["role"] == "user"
+        assert messages[-1]["content"].startswith("вопрос")  # + суффикс-напоминание
         assert {"role": "user", "content": "раньше спрашивал"} in messages
+
+
+class TestVerifyPass:
+    def test_verify_replaces_draft(self, monkeypatch):
+        """Фактчек включён: второй вызов chat (проверка) заменяет черновик."""
+        monkeypatch.setenv("VERIFY_ANSWERS", "1")
+        calls = []
+
+        def fake_chat(config, messages, **kw):
+            calls.append(messages)
+            return "Черновик с выдумкой" if len(calls) == 1 else "Проверенный ответ"
+
+        index = _FakeIndex(FAKE_CHUNKS, (10, 0.9))
+        monkeypatch.setattr(engine, "_get_config", lambda: _ready_config())
+        monkeypatch.setattr(engine, "_get_index", lambda config: index)
+        monkeypatch.setattr(llm_client, "chat", fake_chat)
+        result = engine.answer("вопрос", [])
+        assert result.text == "Проверенный ответ"
+        assert len(calls) == 2
+        # Фактчек получает и фрагменты, и черновик
+        joined = str(calls[1])
+        assert "Черновик" in joined
+
+    def test_verify_failure_keeps_draft(self, monkeypatch):
+        """Фактчек упал — остаётся черновик, ответ не ломается."""
+        monkeypatch.setenv("VERIFY_ANSWERS", "1")
+        calls = []
+
+        def fake_chat(config, messages, **kw):
+            calls.append(messages)
+            if len(calls) == 2:
+                raise RuntimeError("модель умерла на проверке")
+            return "Черновик"
+
+        index = _FakeIndex(FAKE_CHUNKS, (10, 0.9))
+        monkeypatch.setattr(engine, "_get_config", lambda: _ready_config())
+        monkeypatch.setattr(engine, "_get_index", lambda config: index)
+        monkeypatch.setattr(llm_client, "chat", fake_chat)
+        result = engine.answer("вопрос", [])
+        assert result.text == "Черновик"

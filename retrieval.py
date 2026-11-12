@@ -42,16 +42,7 @@ def _stem(word: str) -> str:
         return word
     for ending in ENDINGS:
         if word.endswith(ending) and len(word) - len(ending) >= 4:
-            word = word[: -len(ending)]
-            break
-    # Доводка основы, чтобы разные формы одного слова сходились в один стем:
-    # род. падеж на -ии: «генерации»->«генераци»->«генерац» (как «генерация»);
-    if len(word) > 4 and word.endswith("и"):
-        word = word[:-1]
-    # прилагательные на -льн-: «дизельной»->«дизельн»->«дизел» (как «дизель»,
-    # кейс L12: запрос «дизель» не находил чанк с «дизельной генерации»).
-    if word.endswith("льн"):
-        word = word[:-2]
+            return word[: -len(ending)]
     return word
 
 # Чанкинг: целимся в 400–1200 символов; разделы больше MAX режем по абзацам.
@@ -212,9 +203,7 @@ class Index:
             except Exception:
                 pass  # остаёмся на BM25
 
-        # Пул кандидатов шире выдачи: реранкеру есть из чего выбирать,
-        # а у RRF остаётся запас для страховочного добора.
-        merged = _rrf_merge(rankings, limit=max(limit, config.reranker_top_n) + 4)
+        merged = _rrf_merge(rankings, limit=max(limit, config.reranker_top_n))
         candidates = [self.chunks[i] for i in merged]
 
         # 3. Реранкер (необязательный этап, регламент §7)
@@ -228,15 +217,7 @@ class Index:
                     # остатком RRF-выдачи, чтобы в промпт уходило до top_k.
                     seen = {id(c) for c in picked}
                     picked += [c for c in candidates if id(c) not in seen]
-                    # Страховка: топ-1 чанк по RRF попадает в выдачу всегда.
-                    # Реранкер иногда выбрасывает чанки с точными числами
-                    # (E29: таблица «25 000 ₽/год за прибор»), а без них ответ
-                    # становится общим и проигрывает baseline у судьи.
-                    # Гарантия ровно одного чанка: при двух на E-наборе
-                    # вытеснялись точные чанки реранкера (E9, галлюцинация).
-                    guaranteed = candidates[:1]
-                    rest = [c for c in picked if c not in guaranteed]
-                    return (guaranteed + rest)[:limit]
+                    return picked[:limit]
             except Exception:
                 pass  # остаёмся на RRF
 
