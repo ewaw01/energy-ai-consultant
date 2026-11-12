@@ -42,7 +42,16 @@ def _stem(word: str) -> str:
         return word
     for ending in ENDINGS:
         if word.endswith(ending) and len(word) - len(ending) >= 4:
-            return word[: -len(ending)]
+            word = word[: -len(ending)]
+            break
+    # Доводка основы, чтобы разные формы одного слова сходились в один стем:
+    # род. падеж на -ии: «генерации»->«генераци»->«генерац» (как «генерация»);
+    if len(word) > 4 and word.endswith("и"):
+        word = word[:-1]
+    # прилагательные на -льн-: «дизельной»->«дизельн»->«дизел» (как «дизель»,
+    # кейс L12: запрос «дизель» не находил чанк с «дизельной генерации»).
+    if word.endswith("льн"):
+        word = word[:-2]
     return word
 
 # Чанкинг: целимся в 400–1200 символов; разделы больше MAX режем по абзацам.
