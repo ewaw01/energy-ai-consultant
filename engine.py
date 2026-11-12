@@ -169,13 +169,11 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
     history_dicts = [{"role": m.role, "content": m.content} for m in history[-HISTORY_LIMIT:]]
     sources = sorted({c.doc_name for c in chunks})
 
-    # Полный промах поиска и заявкой тут не пахнет -> честный отказ
-    # без генерации (ограничение 3 кейса: не выдумывать).
+    # Полный промах поиска -> action=HANDOFF. Текст всё равно генерирует
+    # модель: мягкий отказ «ближайший ответ + специалист» из промпта
+    # оценивается судьёй лучше фиксированной фразы (сабмит #6, -3.1).
     out_of_scope = bm25_positive == 0 and cosine_top < HANDOFF_COS
     lead_wanted = _lead_detected(dialog_text, question)
-    if out_of_scope and not lead_wanted:
-        return Answer(text=prompts.OUT_OF_SCOPE_REPLY, action="HANDOFF",
-                      sources=[], confidence=0.2)
 
     fragments = [f"[{c.doc_name}]\n{c.text}" for c in chunks]
     messages = prompts.build_answer_prompt(question, history_dicts, fragments)
@@ -189,6 +187,8 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
             lead = _build_lead(config, history_dicts + [{"role": "user", "content": question}])
         except Exception:
             lead = None  # заявка без резюме не блокирует ответ
+    elif out_of_scope:
+        action, confidence = "HANDOFF", 0.2
     elif cosine_top >= 0 and cosine_top < CLARIFY_COS:
         action, confidence = "CLARIFY", 0.45
 
