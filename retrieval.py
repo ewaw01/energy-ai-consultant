@@ -54,6 +54,35 @@ RRF_K = 60
 BM25_CANDIDATES = 20
 VEC_CANDIDATES = 20
 
+# Разнообразие выдачи: не больше MAX_CHUNKS_PER_DOC чанков из одного
+# документа. Длинные многосекционные документы (23-solar.md, 22-askue.md)
+# иначе забивают топ своими разделами, и модель не видит смежные продукты
+# (серия v16: E31 — сроки АСКУЭ, E36 — садоводство без платформы учёта).
+MAX_CHUNKS_PER_DOC = 2
+
+
+def _diversify(chunks: "list[Chunk]", limit: int, per_doc: int) -> "list[Chunk]":
+    """Отбирает до limit чанков, не более per_doc из одного документа.
+
+    Порядок исходной выдачи сохраняется; если после ограничения чанков
+    меньше limit (узкий запрос про один документ) — добираем отброшенными
+    в исходном порядке, чтобы выдача не проседала по полноте.
+    """
+    picked: list[Chunk] = []
+    overflow: list[Chunk] = []
+    counts: dict[str, int] = {}
+    for c in chunks:
+        if counts.get(c.doc_name, 0) < per_doc:
+            picked.append(c)
+            counts[c.doc_name] = counts.get(c.doc_name, 0) + 1
+        else:
+            overflow.append(c)
+        if len(picked) >= limit:
+            break
+    if len(picked) < limit:
+        picked += overflow[: limit - len(picked)]
+    return picked
+
 
 def _words(text: str) -> list[str]:
     return [_stem(w) for w in WORD.findall(text.lower().replace("ё", "е"))]
@@ -203,8 +232,16 @@ class Index:
             except Exception:
                 pass  # остаёмся на BM25
 
-        merged = _rrf_merge(rankings, limit=max(limit, config.reranker_top_n))
-        candidates = [self.chunks[i] for i in merged]
+        # Пул кандидатов шире top_k: из него собираем финальную выдачу
+        # с ограничением на число чанков из одного документа (разнообразие).
+        # Иначе многосекционные документы (солнечные станции, АСКУЭ) занимают
+        # всю выдачу и вытесняют релевантные разделы других документов —
+        # регрессии E31/E35/E36 в серии v16 (decisions.txt, 13.11).
+        pool_size = max(limit * 3, config.reranker_top_n, 24)
+        merged = _rrf_merge(rankings, limit=pool_size)
+        pool = [self.chunks[i] for i in merged]
+        candidates = _diversify(pool, limit=max(limit, config.reranker_top_n),
+                                per_doc=MAX_CHUNKS_PER_DOC)
 
         # 3. Реранкер (необязательный этап, регламент §7)
         if config.ready and config.reranker_top_n > 0 and len(candidates) > 1:

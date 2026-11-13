@@ -32,6 +32,19 @@ FALLBACK_REPLY = (
     "Попробуйте переформулировать вопрос или оставьте заявку — поможет специалист."
 )
 
+# Реплика-«только благодарность» — детерминированное прощание без вызова
+# модели: LLM в этой ситуации продолжала презентовать продукт и тянуть
+# контакты (серия v16, E24), а эталон — короткое вежливое завершение.
+_GRATITUDE_ONLY = re.compile(
+    r"^\s*(спасибо|спс|благодарю(\s+вас)?|большое\s+спасибо|спасибо\s+большое)"
+    r"[\s!.]*$",
+    re.IGNORECASE,
+)
+FAREWELL_REPLY = (
+    "Пожалуйста, обращайтесь! Если появятся вопросы по учёту или захотите "
+    "бесплатную оценку для вашего объекта — возвращайтесь, помогу разобраться."
+)
+
 
 @dataclass(frozen=True)
 class Message:
@@ -127,12 +140,29 @@ def _get_index(config: llm_client.ModelConfig) -> retrieval.Index:
     return _INDEX
 
 
+# Синонимы для поиска (не для ответа): клиентские слова -> термины базы.
+# Серия v16: «садоводство» не находило раздел про СНТ (E36), вопрос про
+# доступ к данным не находил раздел про персональные данные (E35).
+_QUERY_EXPANSIONS: list[tuple[tuple[str, ...], str]] = [
+    (("садовод", "дачн", "дача", "участк"), "СНТ садоводческое товарищество"),
+    (("тсж", "жкх", "управляющая компания"), "ТСЖ управляющая компания многоквартирный дом абоненты"),
+]
+
+
 def _retrieval_query(question: str, history: list[Message]) -> str:
     """Запрос в поиск — ВЕСЬ диалог, а не последняя реплика: замер на
     демо-вопросах дал hit@5 18/18 против 12/18 у последней реплики."""
     parts = [m.content for m in history if m.content.strip()]
     parts.append(question)
-    return "\n".join(parts)
+    query = "\n".join(parts)
+    low = query.lower().replace("ё", "е")
+    for needles, expansion in _QUERY_EXPANSIONS:
+        if any(n in low for n in needles):
+            query += "\n" + expansion
+    # «данные + доступ/хранение/безопасность» -> раздел про персональные данные
+    if "данн" in low and any(w in low for w in ("доступ", "хран", "безопасн", "защит", "увед", "передач")):
+        query += "\nперсональные данные абонентов защита хранение доступ"
+    return query
 
 
 def _build_lead(config: llm_client.ModelConfig, history_dicts: list[dict]) -> dict:
@@ -170,6 +200,13 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
                        "(локально — см. .env.example; на платформе подставляются сами)")
 
     index = _get_index(config)
+
+    # Благодарность без вопроса -> короткое прощание, модель не нужна.
+    if _GRATITUDE_ONLY.match(question) and not _lead_detected(
+            [m.content for m in history if m.role == "user"]):
+        return Answer(text=FAREWELL_REPLY, action="ANSWER",
+                      sources=[], confidence=0.9, lead=None)
+
     query = _retrieval_query(question, history)
     chunks = index.search(query, config)
     bm25_positive, cosine_top = index.assess(query, config)
