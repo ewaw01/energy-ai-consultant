@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<!-- Панель менеджера NodusTech (docs/tasks/ivan-tz.md §3).
+     Публичная страница (авторизации нет — уточнение организаторов Q1),
+     из чата на неё ссылки нет, переход прямым URL.
+     Заявки (GET /api/leads), сессии (GET /api/sessions), счётчики и
+     read-only просмотр истории сессии (GET /api/sessions/{id}). -->
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Панель менеджера — МТС Energytool</title>
+<style>
+  :root {
+    --bg: #0e0e11;
+    --bg-panel: #17171c;
+    --bg-bubble-bot: #1e1e25;
+    --bg-bubble-user: #2a1420;
+    --red: #ff0032;
+    --red-dark: #c40028;
+    --text: #f2f2f5;
+    --text-dim: #9d9da8;
+    --border: #2c2c35;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: "MTS Sans", "Segoe UI", Roboto, Arial, sans-serif;
+    min-height: 100vh;
+  }
+
+  header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 14px 22px; background: var(--bg-panel);
+    border-bottom: 1px solid var(--border); flex-wrap: wrap;
+  }
+  .logo { font-weight: 800; letter-spacing: 0.06em; font-size: 15px; text-transform: uppercase; }
+  .logo b { color: var(--red); }
+  .subtitle { color: var(--text-dim); font-size: 13px; }
+
+  main { max-width: 1080px; margin: 0 auto; padding: 22px 16px 40px; }
+
+  .counters { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 26px; }
+  .counter {
+    background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px 22px; min-width: 150px;
+  }
+  .counter .num { font-size: 30px; font-weight: 800; color: var(--red); }
+  .counter .lbl { font-size: 12px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px; }
+
+  h2 {
+    font-size: 15px; letter-spacing: 0.05em; text-transform: uppercase;
+    margin: 26px 0 12px;
+  }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-dim); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; }
+  tbody tr { cursor: pointer; transition: background .15s; }
+  tbody tr:hover { background: var(--bg-panel); }
+  td.summary { max-width: 340px; color: var(--text-dim); }
+  .badge {
+    display: inline-block; border-radius: 999px; padding: 3px 10px; font-size: 11.5px; font-weight: 600;
+  }
+  .badge.lead { background: #0f2a18; color: #7fe0a4; border: 1px solid #1f6b3a; }
+  .badge.nolead { background: var(--bg-panel); color: var(--text-dim); border: 1px solid var(--border); }
+  .empty { color: var(--text-dim); padding: 18px 4px; font-size: 14px; }
+
+  .btn {
+    background: var(--red); color: #fff; border: none; border-radius: 999px;
+    padding: 6px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn:hover { background: var(--red-dark); }
+
+  /* просмотр диалога */
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.65);
+    display: none; align-items: center; justify-content: center; padding: 18px;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
+    max-width: 640px; width: 100%; max-height: 82vh; display: flex; flex-direction: column;
+  }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    font-size: 14px; font-weight: 700;
+  }
+  .modal-head button { background: none; border: none; color: var(--text-dim); font-size: 20px; cursor: pointer; }
+  .modal-body { overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { display: flex; flex-direction: column; max-width: 85%; }
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg.bot { align-self: flex-start; }
+  .bubble {
+    border-radius: var(--radius); padding: 10px 13px; font-size: 13.5px; line-height: 1.5;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.user .bubble { background: var(--bg-bubble-user); border: 1px solid #4a1a30; }
+  .msg.bot .bubble { background: var(--bg-bubble-bot); border: 1px solid var(--border); }
+  .meta { font-size: 11px; color: var(--text-dim); margin-top: 4px; font-family: Consolas, monospace; }
+
+  @media (max-width: 700px) {
+    td.summary { max-width: 160px; }
+    th:nth-child(5), td:nth-child(5) { display: none; } /* summary прячем на узких */
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">МТС <b>Energytool</b></div>
+  <div class="subtitle">Панель менеджера — заявки и диалоги консультанта</div>
+</header>
+
+<main>
+  <div class="counters">
+    <div class="counter"><div class="num" id="cntLeads">–</div><div class="lbl">Заявок всего</div></div>
+    <div class="counter"><div class="num" id="cntSessions">–</div><div class="lbl">Сессий всего</div></div>
+    <div class="counter"><div class="num" id="cntConv">–</div><div class="lbl">Конверсия в заявку</div></div>
+  </div>
+
+  <h2>Заявки</h2>
+  <div id="leadsWrap"><div class="empty">Загрузка…</div></div>
+
+  <h2>Сессии</h2>
+  <div id="sessionsWrap"><div class="empty">Загрузка…</div></div>
+</main>
+
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <div class="modal-head">
+      <span id="modalTitle">Диалог</span>
+      <button id="modalClose" title="Закрыть">×</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+async function api(path) {
+  const resp = await fetch(path);
+  if (!resp.ok) throw new Error("HTTP " + resp.status);
+  return resp.json();
+}
+
+function fmtDate(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return d.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+/* ---------- просмотр диалога ---------- */
+
+const overlay = document.getElementById("modalOverlay");
+const modalBody = document.getElementById("modalBody");
+const modalTitle = document.getElementById("modalTitle");
+document.getElementById("modalClose").onclick = () => overlay.classList.remove("open");
+overlay.onclick = (e) => { if (e.target === overlay) overlay.classList.remove("open"); };
+
+async function openSession(id) {
+  modalTitle.textContent = "Диалог " + id.slice(0, 8) + "…";
+  modalBody.innerHTML = "";
+  modalBody.appendChild(el("div", "empty", "Загрузка…"));
+  overlay.classList.add("open");
+  try {
+    const history = await api("/api/sessions/" + id);
+    modalBody.innerHTML = "";
+    if (!history || history.length === 0) {
+      modalBody.appendChild(el("div", "empty", "Сообщений нет."));
+      return;
+    }
+    for (const m of history) {
+      const wrap = el("div", "msg " + (m.role === "user" ? "user" : "bot"));
+      wrap.appendChild(el("div", "bubble", m.content));
+      if (m.role === "assistant" && (m.action || (m.sources && m.sources.length) || m.latencyMs != null)) {
+        const parts = [];
+        if (m.action) parts.push(m.action);
+        if (m.latencyMs != null) parts.push((m.latencyMs / 1000).toFixed(1) + " с");
+        if (m.sources && m.sources.length) parts.push(m.sources.join(", "));
+        wrap.appendChild(el("div", "meta", parts.join(" · ")));
+      }
+      modalBody.appendChild(wrap);
+    }
+  } catch (e) {
+    modalBody.innerHTML = "";
+    modalBody.appendChild(el("div", "empty", "Не удалось загрузить диалог."));
+  }
+}
+
+/* ---------- таблицы ---------- */
+
+function renderLeads(leads) {
+  const wrap = document.getElementById("leadsWrap");
+  wrap.innerHTML = "";
+  if (!leads || leads.length === 0) {
+    wrap.appendChild(el("div", "empty", "Заявок пока нет."));
+    return;
+  }
+  const t = el("table");
+  const thead = el("thead");
+  const hr = el("tr");
+  for (const h of ["Дата", "ФИО", "Телефон", "Компания", "Резюме", ""]) hr.appendChild(el("th", null, h));
+  thead.appendChild(hr);
+  t.appendChild(thead);
+  const tb = el("tbody");
+  for (const l of leads) {
+    const tr = el("tr");
+    tr.appendChild(el("td", null, fmtDate(l.createdAt)));
+    tr.appendChild(el("td", null, l.name));
+    tr.appendChild(el("td", null, l.phone));
+    tr.appendChild(el("td", null, l.company));
+    tr.appendChild(el("td", "summary", l.summary));
+    const tdBtn = el("td");
+    const btn = el("button", "btn", "Открыть диалог");
+    btn.onclick = (e) => { e.stopPropagation(); openSession(l.sessionId); };
+    tdBtn.appendChild(btn);
+    tr.appendChild(tdBtn);
+    tr.onclick = () => openSession(l.sessionId);
+    tb.appendChild(tr);
+  }
+  t.appendChild(tb);
+  wrap.appendChild(t);
+}
+
+function renderSessions(sessions) {
+  const wrap = document.getElementById("sessionsWrap");
+  wrap.innerHTML = "";
+  if (!sessions || sessions.length === 0) {
+    wrap.appendChild(el("div", "empty", "Сессий пока нет."));
+    return;
+  }
+  const t = el("table");
+  const thead = el("thead");
+  const hr = el("tr");
+  for (const h of ["Дата", "Сессия", "Сообщений", "Статус"]) hr.appendChild(el("th", null, h));
+  thead.appendChild(hr);
+  t.appendChild(thead);
+  const tb = el("tbody");
+  for (const s of sessions) {
+    const tr = el("tr");
+    tr.appendChild(el("td", null, fmtDate(s.createdAt)));
+    tr.appendChild(el("td", null, s.id.slice(0, 8) + "…"));
+    tr.appendChild(el("td", null, String(s.messageCount)));
+    const badge = el("span", "badge " + (s.leadSubmitted ? "lead" : "nolead"),
+      s.leadSubmitted ? "заявка" : "без заявки");
+    const tdB = el("td");
+    tdB.appendChild(badge);
+    tr.appendChild(tdB);
+    tr.onclick = () => openSession(s.id);
+    tb.appendChild(tr);
+  }
+  t.appendChild(tb);
+  wrap.appendChild(t);
+}
+
+/* ---------- загрузка ---------- */
+
+async function init() {
+  const [leads, sessions] = await Promise.all([
+    api("/api/leads").catch(() => []),
+    api("/api/sessions").catch(() => []),
+  ]);
+  document.getElementById("cntLeads").textContent = leads.length;
+  document.getElementById("cntSessions").textContent = sessions.length;
+  const withLead = sessions.filter((s) => s.leadSubmitted).length;
+  document.getElementById("cntConv").textContent =
+    sessions.length ? Math.round((withLead / sessions.length) * 100) + "%" : "—";
+  renderLeads(leads);
+  renderSessions(sessions);
+}
+
+init();
+</script>
+</body>
+</html>

@@ -1,21 +1,532 @@
 <!DOCTYPE html>
-<!-- Фронтенд чата МТС Energytool. Владелец — Ваня (задача 3.3, docs/tasks/ivan.md).
-     Заглушка каркаса: реальная реализация — за владельцем.
-     Требования: чат, «Новый диалог», многошаговый диалог (sessionId в localStorage),
-     режим отладки (latency_ms + sources), форма заявки при action=LEAD_FORM.
-     API — docs/api.txt (контракт docs/design/contracts.md §3). Без React/Node. -->
+<!-- Фронтенд чата МТС Energytool. Владелец зоны — Ваня (docs/tasks/ivan-tz.md).
+     Vanilla JS, без сборки. API — docs/api.txt.
+     Реализовано: лента, «Новый диалог», восстановление сессии из localStorage,
+     режим отладки (latencyMs + sources + confidence), действия ANSWER/CLARIFY/
+     HANDOFF/LEAD_FORM/STUB/ERROR, inline-форма заявки (201/409/отказ),
+     индикатор печати, повтор при сетевой ошибке, адаптив 360px. -->
 <html lang="ru">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>МТС Energytool — ИИ-консультант</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>МТС Energytool — ИИ-консультант</title>
+<style>
+  :root {
+    --bg: #0e0e11;
+    --bg-panel: #17171c;
+    --bg-bubble-bot: #1e1e25;
+    --bg-bubble-user: #2a1420;
+    --red: #ff0032;
+    --red-dark: #c40028;
+    --text: #f2f2f5;
+    --text-dim: #9d9da8;
+    --border: #2c2c35;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "MTS Sans", "Segoe UI", Roboto, Arial, sans-serif;
+    display: flex; flex-direction: column;
+  }
+
+  header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 14px 22px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .logo {
+    font-weight: 800; letter-spacing: 0.06em; font-size: 15px;
+    text-transform: uppercase; white-space: nowrap;
+  }
+  .logo b { color: var(--red); }
+  .subtitle { color: var(--text-dim); font-size: 13px; flex: 1; min-width: 120px; }
+  .controls { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+
+  .debug-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-dim); cursor: pointer; user-select: none; }
+  .debug-toggle input { display: none; }
+  .switch {
+    width: 38px; height: 20px; border-radius: 10px; background: var(--border);
+    position: relative; transition: background .2s; flex-shrink: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--text); transition: left .2s;
+  }
+  .debug-toggle input:checked + .switch { background: var(--red); }
+  .debug-toggle input:checked + .switch::after { left: 20px; }
+
+  .btn {
+    background: var(--red); color: #fff; border: none; border-radius: 999px;
+    padding: 9px 18px; font-size: 13px; font-weight: 600; cursor: pointer;
+    letter-spacing: 0.02em; transition: background .2s;
+  }
+  .btn:hover { background: var(--red-dark); }
+  .btn:disabled { background: var(--border); color: var(--text-dim); cursor: default; }
+  .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text-dim); }
+  .btn-ghost:hover { border-color: var(--text-dim); background: transparent; }
+
+  main { flex: 1; display: flex; flex-direction: column; max-width: 860px; width: 100%; margin: 0 auto; padding: 18px 16px 0; min-height: 0; }
+
+  #feed { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 14px; }
+
+  .welcome {
+    margin: auto; text-align: center; max-width: 560px; padding: 30px 10px;
+  }
+  .welcome h1 { font-size: 22px; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 12px; }
+  .welcome p { color: var(--text-dim); font-size: 14px; line-height: 1.5; margin-bottom: 22px; }
+  .examples { display: flex; flex-direction: column; gap: 8px; }
+  .examples button {
+    background: var(--bg-panel); border: 1px solid var(--border); color: var(--text);
+    border-radius: var(--radius); padding: 12px 16px; font-size: 14px; cursor: pointer;
+    text-align: left; transition: border-color .2s;
+  }
+  .examples button:hover { border-color: var(--red); }
+
+  .msg { display: flex; flex-direction: column; max-width: 78%; }
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg.bot { align-self: flex-start; align-items: flex-start; }
+  .bubble {
+    border-radius: var(--radius); padding: 12px 15px; font-size: 14.5px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.user .bubble { background: var(--bg-bubble-user); border: 1px solid #4a1a30; border-bottom-right-radius: 4px; }
+  .msg.bot .bubble { background: var(--bg-bubble-bot); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+
+  .debug-block {
+    margin-top: 6px; font-size: 12px; color: var(--text-dim);
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  }
+  .debug-block .chip {
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 999px;
+    padding: 3px 10px; font-family: "JetBrains Mono", Consolas, monospace; font-size: 11px;
+  }
+  .debug-block .latency { color: var(--red); font-weight: 600; }
+
+  .banner {
+    margin-top: 6px; border-radius: 10px; padding: 9px 13px; font-size: 13px;
+  }
+  .banner.handoff { background: #2a1e10; border: 1px solid #6b4b16; color: #f0c877; }
+  .banner.ok { background: #0f2a18; border: 1px solid #1f6b3a; color: #7fe0a4; }
+  .banner.err { background: #2a1216; border: 1px solid #6b1f28; color: #f09aa2; }
+
+  .lead-form {
+    margin-top: 8px; background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 9px;
+    min-width: min(340px, 78vw);
+  }
+  .lead-form .lf-title { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+  .lead-form input {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    color: var(--text); padding: 10px 12px; font-size: 14px; outline: none; width: 100%;
+  }
+  .lead-form input:focus { border-color: var(--red); }
+  .lead-form .lf-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .lead-form .lf-error { color: #f09aa2; font-size: 12px; display: none; }
+
+  .typing { display: inline-flex; gap: 4px; padding: 4px 2px; }
+  .typing span {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--text-dim);
+    animation: blink 1.2s infinite;
+  }
+  .typing span:nth-child(2) { animation-delay: .2s; }
+  .typing span:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+
+  .retry-line { font-size: 12.5px; color: #f09aa2; margin-top: 5px; }
+  .retry-line button { background: none; border: none; color: var(--red); cursor: pointer; font-size: 12.5px; text-decoration: underline; padding: 0; }
+
+  #composer {
+    display: flex; gap: 10px; padding: 12px 0 16px;
+    border-top: 1px solid var(--border); background: var(--bg);
+  }
+  #input {
+    flex: 1; background: var(--bg-panel); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--text); padding: 12px 14px;
+    font-size: 14.5px; font-family: inherit; resize: none; outline: none;
+    max-height: 120px; line-height: 1.4;
+  }
+  #input:focus { border-color: var(--red); }
+  #send { align-self: flex-end; }
+
+  @media (max-width: 560px) {
+    header { padding: 10px 12px; gap: 10px; }
+    .subtitle { display: none; }
+    .msg { max-width: 92%; }
+    .lead-form { min-width: 0; width: 100%; }
+  }
+</style>
 </head>
 <body>
-  <main id="app">
-    <h1>ИИ-консультант МТС Energytool</h1>
-    <!-- TODO(Ваня, 3.3): лента сообщений, поле ввода, «Новый диалог»,
-         переключатель режима отладки, форма заявки (ФИО/телефон/компания) -->
-    <p>Каркас интерфейса. Реализация — задача 3.3 (docs/tasks/ivan.md).</p>
-  </main>
+
+<header>
+  <div class="logo">МТС <b>Energytool</b></div>
+  <div class="subtitle">ИИ-консультант по продуктам учёта энергии</div>
+  <div class="controls">
+    <label class="debug-toggle" title="Время ответа и документы базы знаний">
+      <input type="checkbox" id="debugToggle">
+      <span class="switch"></span>
+      Режим отладки
+    </label>
+    <button class="btn" id="newChat">Новый диалог</button>
+  </div>
+</header>
+
+<main>
+  <div id="feed"></div>
+  <div id="composer">
+    <textarea id="input" rows="1" placeholder="Напишите вопрос…"></textarea>
+    <button class="btn" id="send">Отправить</button>
+  </div>
+</main>
+
+<script>
+"use strict";
+
+const API = "";
+const feed = document.getElementById("feed");
+const input = document.getElementById("input");
+const sendBtn = document.getElementById("send");
+const debugToggle = document.getElementById("debugToggle");
+const newChatBtn = document.getElementById("newChat");
+
+let sessionId = null;
+let busy = false;
+let leadSubmitted = false;   // в этой сессии заявка уже ушла
+let pendingLead = null;      // lead из последнего LEAD_FORM-ответа
+
+/* ---------- утилиты ---------- */
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function scrollDown() {
+  feed.scrollTop = feed.scrollHeight;
+}
+
+async function api(path, options = {}) {
+  const resp = await fetch(API + path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  if (!resp.ok) {
+    const err = new Error("HTTP " + resp.status);
+    err.status = resp.status;
+    try { err.body = await resp.json(); } catch (_) { /* тело не json */ }
+    throw err;
+  }
+  return resp.status === 204 ? null : resp.json();
+}
+
+/* ---------- рендер ---------- */
+
+function renderDebugBlock(container, msg) {
+  if (!debugToggle.checked || msg.role !== "assistant") return;
+  if (msg.latencyMs == null && (!msg.sources || msg.sources.length === 0) && msg.confidence == null) return;
+  const block = el("div", "debug-block");
+  if (msg.latencyMs != null) {
+    block.appendChild(el("span", "latency",
+      "Ответ за " + (msg.latencyMs / 1000).toFixed(1).replace(".", ",") + " с"));
+  }
+  if (msg.sources && msg.sources.length > 0) {
+    for (const s of msg.sources) block.appendChild(el("span", "chip", s));
+  } else {
+    block.appendChild(el("span", "chip", "база не использовалась"));
+  }
+  if (msg.confidence != null) {
+    block.appendChild(el("span", null, "уверенность " + Number(msg.confidence).toFixed(2)));
+  }
+  container.appendChild(block);
+}
+
+function renderActionExtras(container, msg) {
+  if (msg.role !== "assistant") return;
+  if (msg.action === "HANDOFF") {
+    container.appendChild(el("div", "banner handoff", "Вопрос передан специалисту — мы свяжемся с вами."));
+  }
+  if (msg.action === "ERROR") {
+    container.appendChild(el("div", "banner err", "Техническая пауза — попробуйте ещё раз через минуту."));
+  }
+  if (msg.action === "LEAD_FORM" && !leadSubmitted) {
+    renderLeadForm(container, msg);
+  }
+}
+
+function renderMessage(msg) {
+  const wrap = el("div", "msg " + (msg.role === "user" ? "user" : "bot"));
+  wrap.appendChild(el("div", "bubble", msg.content));
+  renderDebugBlock(wrap, msg);
+  renderActionExtras(wrap, msg);
+  feed.appendChild(wrap);
+  scrollDown();
+  return wrap;
+}
+
+function renderWelcome() {
+  const w = el("div", "welcome");
+  w.appendChild(el("h1", null, "ИИ-консультант МТС Energytool"));
+  w.appendChild(el("p", null,
+    "Помогу разобраться в продуктах: учёт электроэнергии, выход на оптовый рынок, " +
+    "солнечные станции, поиск потерь. Подскажу, что подойдёт под вашу задачу, и оформлю заявку менеджеру."));
+  const ex = el("div", "examples");
+  for (const q of [
+    "У нас выросли счета за электричество, с чего начать?",
+    "Что нужно для выхода на оптовый рынок электроэнергии?",
+    "Есть ли решения для ТСЖ?",
+    "Как найти коммерческие потери в сети?",
+  ]) {
+    const b = el("button", null, q);
+    b.onclick = () => { sendQuestion(q); };
+    ex.appendChild(b);
+  }
+  w.appendChild(ex);
+  feed.appendChild(w);
+}
+
+function clearFeed() { feed.innerHTML = ""; }
+
+/* ---------- форма заявки ---------- */
+
+function renderLeadForm(container, msg) {
+  pendingLead = msg.lead || null;
+  const form = el("div", "lead-form");
+  form.appendChild(el("div", "lf-title", "Заявка менеджеру"));
+
+  const fio = document.createElement("input");
+  fio.placeholder = "ФИО";
+  const phone = document.createElement("input");
+  phone.placeholder = "Телефон";
+  phone.type = "tel";
+  const company = document.createElement("input");
+  company.placeholder = "Компания";
+
+  if (pendingLead) {
+    if (pendingLead.name) fio.value = pendingLead.name;
+    if (pendingLead.phone) phone.value = pendingLead.phone;
+    if (pendingLead.company) company.value = pendingLead.company;
+  }
+
+  const errLine = el("div", "lf-error", "Заполните все поля — ФИО, телефон и компания.");
+
+  const actions = el("div", "lf-actions");
+  const submit = el("button", "btn", "Отправить заявку");
+  const decline = el("button", "btn btn-ghost", "Пока не хочу оставлять контакты");
+  actions.appendChild(submit);
+  actions.appendChild(decline);
+
+  form.appendChild(fio);
+  form.appendChild(phone);
+  form.appendChild(company);
+  form.appendChild(errLine);
+  form.appendChild(actions);
+  container.appendChild(form);
+  scrollDown();
+
+  decline.onclick = () => { form.remove(); };
+
+  submit.onclick = async () => {
+    const name = fio.value.trim(), ph = phone.value.trim(), comp = company.value.trim();
+    if (!name || !ph || !comp) { errLine.style.display = "block"; return; }
+    errLine.style.display = "none";
+    submit.disabled = true;
+
+    let summary = pendingLead && pendingLead.summary ? pendingLead.summary : "";
+    if (!summary) {
+      // резюме на клиенте: первые 200 символов последнего вопроса пользователя
+      const userMsgs = [...feed.querySelectorAll(".msg.user .bubble")];
+      summary = userMsgs.length ? userMsgs[userMsgs.length - 1].textContent.slice(0, 200) : "Заявка из чата";
+    }
+
+    try {
+      await api(`/api/sessions/${sessionId}/lead`, {
+        method: "POST",
+        body: JSON.stringify({ name, phone: ph, company: comp, summary }),
+      });
+      leadSubmitted = true;
+      form.replaceWith(el("div", "banner ok", "Заявка отправлена — менеджер свяжется с вами."));
+      scrollDown();
+    } catch (e) {
+      if (e.status === 409) {
+        leadSubmitted = true;
+        form.replaceWith(el("div", "banner ok", "Заявка уже отправлена — менеджер свяжется с вами."));
+      } else {
+        submit.disabled = false;
+        errLine.textContent = "Не удалось отправить заявку. Попробуйте ещё раз.";
+        errLine.style.display = "block";
+      }
+      scrollDown();
+    }
+  };
+}
+
+/* ---------- сессия ---------- */
+
+async function createSession() {
+  const data = await api("/api/sessions", { method: "POST" });
+  sessionId = data.sessionId;
+  localStorage.setItem("sessionId", sessionId);
+  leadSubmitted = false;
+}
+
+async function loadHistory() {
+  const history = await api(`/api/sessions/${sessionId}`);
+  clearFeed();
+  if (!history || history.length === 0) {
+    renderWelcome();
+    return;
+  }
+  // если заявка уже была — не показывать форму повторно
+  // заявка по этой сессии уже была? флаг живёт в списке сессий
+  try {
+    const sessions = await api("/api/sessions");
+    const mine = (sessions || []).find((s) => s.id === sessionId);
+    if (mine && mine.leadSubmitted) leadSubmitted = true;
+  } catch (_) { /* не критично: форма просто покажется ещё раз */ }
+  for (const m of history) renderMessage(m);
+}
+
+async function initSession() {
+  const saved = localStorage.getItem("sessionId");
+  if (saved) {
+    sessionId = saved;
+    try {
+      await loadHistory();
+      return;
+    } catch (e) {
+      if (e.status !== 404) throw e;
+      // сессия умерла — создаём новую
+    }
+  }
+  await createSession();
+  clearFeed();
+  renderWelcome();
+}
+
+/* ---------- отправка ---------- */
+
+function setBusy(v) {
+  busy = v;
+  sendBtn.disabled = v;
+  input.disabled = v;
+}
+
+function showTyping() {
+  const t = el("div", "msg bot");
+  const b = el("div", "bubble");
+  const dots = el("div", "typing");
+  dots.appendChild(el("span")); dots.appendChild(el("span")); dots.appendChild(el("span"));
+  b.appendChild(dots);
+  t.appendChild(b);
+  feed.appendChild(t);
+  scrollDown();
+  return t;
+}
+
+async function sendQuestion(text, retryOf) {
+  text = (text || "").trim();
+  if (!text || busy) return;
+
+  const welcome = feed.querySelector(".welcome");
+  if (welcome) welcome.remove();
+  if (retryOf) retryOf.remove();
+
+  renderMessage({ role: "user", content: text });
+  input.value = "";
+  input.style.height = "auto";
+  setBusy(true);
+  const typing = showTyping();
+
+  try {
+    const resp = await api(`/api/sessions/${sessionId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ question: text }),
+    });
+    typing.remove();
+    renderMessage({
+      role: "assistant",
+      content: resp.text,
+      action: resp.action,
+      sources: resp.sources,
+      confidence: resp.confidence,
+      latencyMs: resp.latencyMs,
+      lead: resp.lead,
+    });
+  } catch (e) {
+    typing.remove();
+    const line = el("div", "retry-line");
+    line.appendChild(el("span", null, "Не удалось отправить. "));
+    const retry = el("button", null, "Повторить?");
+    retry.onclick = () => {
+      // убираем пузырь пользователя, чтобы не было дубля
+      const bubbles = feed.querySelectorAll(".msg.user");
+      const last = bubbles[bubbles.length - 1];
+      sendQuestion(text, last);
+      line.remove();
+    };
+    line.appendChild(retry);
+    feed.appendChild(line);
+    scrollDown();
+  } finally {
+    setBusy(false);
+    input.focus();
+  }
+}
+
+/* ---------- события ---------- */
+
+sendBtn.onclick = () => sendQuestion(input.value);
+
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendQuestion(input.value);
+  }
+});
+
+input.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 120) + "px";
+});
+
+newChatBtn.onclick = async () => {
+  if (busy) return;
+  setBusy(true);
+  try {
+    await createSession();
+    clearFeed();
+    renderWelcome();
+  } finally {
+    setBusy(false);
+    input.focus();
+  }
+};
+
+debugToggle.checked = localStorage.getItem("debugMode") === "1";
+debugToggle.onchange = () => {
+  localStorage.setItem("debugMode", debugToggle.checked ? "1" : "0");
+  // перерендер отладочных блоков без потери состояния формы
+  document.querySelectorAll(".debug-block").forEach((b) => b.remove());
+  loadHistory().catch(() => {});
+};
+
+/* ---------- старт ---------- */
+
+initSession().catch((e) => {
+  clearFeed();
+  const w = el("div", "welcome");
+  w.appendChild(el("h1", null, "Не удалось подключиться"));
+  w.appendChild(el("p", null, "Сервер не отвечает. Обновите страницу через минуту."));
+  feed.appendChild(w);
+  console.error(e);
+});
+</script>
 </body>
 </html>
