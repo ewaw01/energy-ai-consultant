@@ -1,4 +1,4 @@
-﻿# NodusTech — ИИ-консультант МТС Energytool
+# NodusTech — ИИ-консультант МТС Energytool
 
 > Хакатон **МТС True Tech Hack&Change 2026**, кейс «МТС Energytool: ИИ-консультант для сайта».
 

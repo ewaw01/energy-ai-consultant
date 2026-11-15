@@ -73,6 +73,26 @@ class TestLeadForm:
         result = engine.answer("Давайте созвонимся", history)
         assert result.action == "LEAD_FORM"
 
+    def test_explicit_lead_request_without_contacts(self, monkeypatch):
+        """«Хочу оставить заявку» — форма сама соберёт контакты,
+        ФИО/телефон в репликах не обязательны."""
+        _patch_pipeline(monkeypatch)
+        result = engine.answer("Хочу оставить заявку", [])
+        assert result.action == "LEAD_FORM"
+
+    def test_give_me_lead_form_triggers(self, monkeypatch):
+        """«Дай мне форму заявки» — прямая просьба о форме."""
+        _patch_pipeline(monkeypatch)
+        result = engine.answer("Дай мне форму заявки", [])
+        assert result.action == "LEAD_FORM"
+
+    def test_negated_lead_request_stays_answer(self, monkeypatch):
+        """Отрицание («не хочу заявку») — это отказ, а не интент."""
+        _patch_pipeline(monkeypatch)
+        result = engine.answer("Не хочу оставлять заявку, просто расскажите про тарифы", [])
+        assert result.action == "ANSWER"
+        assert result.lead is None
+
     def test_old_lead_in_history_does_not_retrigger(self, monkeypatch):
         """Заявка оформлена два хода назад: телефон в истории не должен
         превращать каждый следующий вопрос в LEAD_FORM (дубли заявок на сайте)."""
