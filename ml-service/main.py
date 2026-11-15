@@ -21,9 +21,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi import FastAPI  # noqa: E402
+from fastapi.responses import StreamingResponse  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
-from engine import Message, answer  # noqa: E402
+from engine import Message, answer, answer_stream  # noqa: E402
 
 app = FastAPI(title="NodusTech ML-service", version="0.1.0")
 
@@ -49,6 +50,25 @@ def post_answer(req: AnswerRequest) -> dict:
         "latency_ms": result.latency_ms,
         "lead": result.lead,
     }
+
+
+@app.post("/answer/stream")
+def post_answer_stream(req: AnswerRequest) -> StreamingResponse:
+    """Потоковый вариант /answer для сайта: Server-Sent Events.
+
+    Каждое событие — строка "data: {json}\\n\\n", где json — событие
+    engine.answer_stream: meta -> chunk* -> done | error. Контракт с
+    Java-бэкендом — docs/design/contracts.md §3.1 (stream).
+    """
+    import json as _json
+
+    history = [Message(role=m.role, content=m.content) for m in req.history]
+
+    def events():
+        for event in answer_stream(req.question, history):
+            yield f"data: {_json.dumps(event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream")
 
 
 @app.get("/health")

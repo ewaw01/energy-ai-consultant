@@ -18,6 +18,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -204,14 +205,28 @@ def _build_lead(config: llm_client.ModelConfig, history_dicts: list[dict]) -> di
     return lead
 
 
-def _pipeline(question: str, history: list[Message]) -> Answer:
-    """Конвейер: retrieval -> ветвление -> промпт -> генерация -> Answer.
+@dataclass
+class _Prepared:
+    """Всё, что конвейер знает ДО генерации: общий результат _prepare
+    для синхронного (_pipeline) и потокового (answer_stream) путей."""
 
-    1.5: поиск фрагментов -> build_answer_prompt -> chat -> Answer.
-    2.2: ветвление action — HANDOFF при полном промахе поиска (честный
-    отказ без генерации), CLARIFY при слабом совпадении, LEAD_FORM при
-    контактах/согласии на связь, иначе ANSWER.
-    2.3: при LEAD_FORM — резюме диалога вторым вызовом модели (Answer.lead).
+    config: llm_client.ModelConfig
+    messages: list[dict]
+    action: str
+    confidence: float
+    sources: list[str]
+    fragments: list[str]                 # для фактчек-прохода (VERIFY_ANSWERS)
+    lead_wanted: bool
+    history_with_question: list[dict]    # для резюме заявки
+    farewell: bool = False               # благодарность — модель не нужна
+
+
+def _prepare(question: str, history: list[Message]) -> _Prepared:
+    """Общая часть конвейера: retrieval + ветвление action + промпт.
+
+    action/sources/confidence НЕ зависят от текста генерации, поэтому
+    потоковый путь может отдать их клиенту первым событием — браузер
+    сразу рисует отладочный блок, пока текст ещё печатается.
     """
     config = _get_config()
     if not config.ready:
@@ -223,8 +238,9 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
     # Благодарность без вопроса -> короткое прощание, модель не нужна.
     if _GRATITUDE_ONLY.match(question) and not _lead_detected(
             [m.content for m in history if m.role == "user"]):
-        return Answer(text=FAREWELL_REPLY, action="ANSWER",
-                      sources=[], confidence=0.9, lead=None)
+        return _Prepared(config=config, messages=[], action="ANSWER", confidence=0.9,
+                         sources=[], fragments=[], lead_wanted=False,
+                         history_with_question=[], farewell=True)
 
     query = _retrieval_query(question, history)
     chunks = index.search(query, config)
@@ -242,7 +258,36 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
 
     fragments = [f"[{c.doc_name}]\n{c.text}" for c in chunks]
     messages = prompts.build_answer_prompt(question, history_dicts, fragments)
-    text = llm_client.chat(config, messages)
+
+    action, confidence = "ANSWER", 0.8
+    if lead_wanted:
+        action, confidence = "LEAD_FORM", 0.9
+    elif out_of_scope:
+        action, confidence = "HANDOFF", 0.2
+    elif cosine_top >= 0 and cosine_top < CLARIFY_COS:
+        action, confidence = "CLARIFY", 0.45
+
+    return _Prepared(config=config, messages=messages, action=action,
+                     confidence=confidence, sources=sources, fragments=fragments,
+                     lead_wanted=lead_wanted,
+                     history_with_question=history_dicts + [{"role": "user", "content": question}])
+
+
+def _pipeline(question: str, history: list[Message]) -> Answer:
+    """Конвейер: _prepare -> генерация -> Answer.
+
+    1.5: поиск фрагментов -> build_answer_prompt -> chat -> Answer.
+    2.2: ветвление action — HANDOFF при полном промахе поиска (честный
+    отказ без генерации), CLARIFY при слабом совпадении, LEAD_FORM при
+    контактах/согласии на связь, иначе ANSWER.
+    2.3: при LEAD_FORM — резюме диалога вторым вызовом модели (Answer.lead).
+    """
+    prep = _prepare(question, history)
+    if prep.farewell:
+        return Answer(text=FAREWELL_REPLY, action="ANSWER",
+                      sources=[], confidence=0.9, lead=None)
+
+    text = llm_client.chat(prep.config, prep.messages)
 
     # Фактчек-проход вторым вызовом модели (задача 4.2). Эксперимент на
     # E-наборе (5 прогонов x 36 вопросов): обе редакции проверяющего промпта
@@ -252,27 +297,21 @@ def _pipeline(question: str, history: list[Message]) -> Answer:
     if os.getenv("VERIFY_ANSWERS", "0") != "0":
         try:
             checked = llm_client.chat(
-                config, prompts.build_verify_prompt(question, fragments, text))
+                prep.config, prompts.build_verify_prompt(question, prep.fragments, text))
             if checked and checked.strip():
                 text = checked
         except Exception:  # noqa: BLE001 — фактчек не должен ломать ответ
             pass
 
-    action, confidence = "ANSWER", 0.8
     lead: dict | None = None
-    if lead_wanted:
-        action, confidence = "LEAD_FORM", 0.9
+    if prep.lead_wanted:
         try:
-            lead = _build_lead(config, history_dicts + [{"role": "user", "content": question}])
+            lead = _build_lead(prep.config, prep.history_with_question)
         except Exception:
             lead = None  # заявка без резюме не блокирует ответ
-    elif out_of_scope:
-        action, confidence = "HANDOFF", 0.2
-    elif cosine_top >= 0 and cosine_top < CLARIFY_COS:
-        action, confidence = "CLARIFY", 0.45
 
-    return Answer(text=text, action=action, sources=sources,
-                  confidence=confidence, lead=lead)
+    return Answer(text=text, action=prep.action, sources=prep.sources,
+                  confidence=prep.confidence, lead=lead)
 
 
 def answer(question: str, history: list[Message] | None = None) -> Answer:
@@ -291,3 +330,69 @@ def answer(question: str, history: list[Message] | None = None) -> Answer:
         result = Answer(text=FALLBACK_REPLY, action="ERROR", sources=[f"{type(exc).__name__}: {exc}"])
     result.latency_ms = int((time.monotonic() - started) * 1000)
     return result
+
+
+def answer_stream(question: str, history: list[Message] | None = None) -> Iterator[dict]:
+    """Потоковая версия answer() для сайта (ml-service -> SSE -> браузер).
+
+    Генератор событий:
+      {"event": "meta",  "action": ..., "sources": [...], "confidence": ...}
+      {"event": "chunk", "text": "..."}                    — 0..N раз
+      {"event": "done",  "text": полный текст, "lead": {...}|None,
+       "latency_ms": int}
+      {"event": "error", "text": FALLBACK_REPLY, "action": STUB|ERROR,
+       "sources": [...], "latency_ms": int}                — вместо исключения
+
+    Как и answer(), никогда не бросает: ядро «не падает никогда».
+    Сабмит (solution.py) эту функцию не использует — там синхронный путь.
+    """
+    started = time.monotonic()
+    history = history or []
+
+    def _elapsed() -> int:
+        return int((time.monotonic() - started) * 1000)
+
+    # Фактчек-проход несовместим с потоком: переписанный текст нельзя
+    # «отозвать» из уже отправленных чанков. Если VERIFY_ANSWERS включён,
+    # идём синхронным путём и отдаём ответ одним чанком.
+    if os.getenv("VERIFY_ANSWERS", "0") != "0":
+        result = answer(question, history)
+        yield {"event": "meta", "action": result.action,
+               "sources": result.sources, "confidence": result.confidence}
+        yield {"event": "chunk", "text": result.text}
+        yield {"event": "done", "text": result.text, "lead": result.lead,
+               "latency_ms": result.latency_ms}
+        return
+
+    try:
+        prep = _prepare(question, history)
+        if prep.farewell:
+            yield {"event": "meta", "action": "ANSWER", "sources": [], "confidence": 0.9}
+            yield {"event": "chunk", "text": FAREWELL_REPLY}
+            yield {"event": "done", "text": FAREWELL_REPLY, "lead": None,
+                   "latency_ms": _elapsed()}
+            return
+
+        yield {"event": "meta", "action": prep.action,
+               "sources": prep.sources, "confidence": prep.confidence}
+
+        parts: list[str] = []
+        for delta in llm_client.chat_stream(prep.config, prep.messages):
+            parts.append(delta)
+            yield {"event": "chunk", "text": delta}
+        text = "".join(parts)
+
+        lead: dict | None = None
+        if prep.lead_wanted:
+            try:
+                lead = _build_lead(prep.config, prep.history_with_question)
+            except Exception:
+                lead = None  # заявка без резюме не блокирует ответ
+
+        yield {"event": "done", "text": text, "lead": lead, "latency_ms": _elapsed()}
+    except NotReady as exc:
+        yield {"event": "error", "text": FALLBACK_REPLY, "action": "STUB",
+               "sources": [str(exc)], "latency_ms": _elapsed()}
+    except Exception as exc:  # noqa: BLE001 — ядро не падает никогда
+        yield {"event": "error", "text": FALLBACK_REPLY, "action": "ERROR",
+               "sources": [f"{type(exc).__name__}: {exc}"], "latency_ms": _elapsed()}

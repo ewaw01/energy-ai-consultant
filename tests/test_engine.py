@@ -198,3 +198,102 @@ class TestVerifyPass:
         monkeypatch.setattr(llm_client, "chat", fake_chat)
         result = engine.answer("вопрос", [])
         assert result.text == "Черновик"
+
+
+def _patch_stream(monkeypatch, deltas=("Ответ ", "из ", "модели"),
+                  chunks=FAKE_CHUNKS, assessment=(10, 0.9)):
+    """Подменяет конфиг, индекс и ПОТОКОВУЮ генерацию."""
+    monkeypatch.setenv("VERIFY_ANSWERS", "0")
+    index = _FakeIndex(chunks, assessment)
+    monkeypatch.setattr(engine, "_get_config", lambda: _ready_config())
+    monkeypatch.setattr(engine, "_get_index", lambda config: index)
+    monkeypatch.setattr(llm_client, "chat_stream", lambda config, messages, **kw: iter(deltas))
+    return index
+
+
+class TestAnswerStream:
+    """Потоковый путь answer_stream: meta -> chunk* -> done | error."""
+
+    def test_meta_chunks_done(self, monkeypatch):
+        _patch_stream(monkeypatch)
+        events = list(engine.answer_stream("Сколько стоит солнечная станция?", []))
+        kinds = [e["event"] for e in events]
+        assert kinds[0] == "meta"
+        assert kinds[-1] == "done"
+        assert kinds[1:-1] == ["chunk"] * 3
+        meta = events[0]
+        assert meta["action"] == "ANSWER"
+        assert set(meta["sources"]) == {"20-products/23-solar.md", "20-products/22-askue.md"}
+        done = events[-1]
+        assert done["text"] == "Ответ из модели"
+        assert done["lead"] is None
+        assert done["latency_ms"] >= 0
+
+    def test_stream_matches_sync_answer(self, monkeypatch):
+        """Тот же конвейер: поток и answer() отвечают одинаково."""
+        _patch_stream(monkeypatch, deltas=("А", "Б", "В"))
+        monkeypatch.setattr(llm_client, "chat", lambda config, messages, **kw: "АБВ")
+        sync = engine.answer("вопрос", [])
+        streamed = list(engine.answer_stream("вопрос", []))
+        assert streamed[-1]["text"] == sync.text
+        assert streamed[0]["action"] == sync.action
+        assert streamed[0]["sources"] == sync.sources
+        assert streamed[0]["confidence"] == sync.confidence
+
+    def test_farewell_single_chunk(self, monkeypatch):
+        """Благодарность: без вызова модели — meta, один чанк, done."""
+        _patch_stream(monkeypatch)
+        events = list(engine.answer_stream("Спасибо!", []))
+        assert [e["event"] for e in events] == ["meta", "chunk", "done"]
+        assert events[1]["text"] == engine.FAREWELL_REPLY
+        assert events[-1]["text"] == engine.FAREWELL_REPLY
+
+    def test_lead_form_done_carries_lead(self, monkeypatch):
+        """Телефон в реплике: meta с LEAD_FORM, резюме — в done."""
+        _patch_stream(monkeypatch)
+        monkeypatch.setattr(llm_client, "chat",
+                            lambda config, messages, **kw: '{"summary": "Хочет АСКУЭ"}')
+        events = list(engine.answer_stream("Мой номер +7 900 123-45-67", []))
+        assert events[0]["action"] == "LEAD_FORM"
+        assert events[-1]["lead"] == {"summary": "Хочет АСКУЭ"}
+
+    def test_llm_error_yields_error_event(self, monkeypatch):
+        """Поток не открылся: error-событие с fallback-текстом, а не исключение."""
+        _patch_stream(monkeypatch)
+
+        def boom(config, messages, **kw):
+            raise RuntimeError("модель не отвечает")
+
+        monkeypatch.setattr(llm_client, "chat_stream", boom)
+        events = list(engine.answer_stream("вопрос", []))
+        assert [e["event"] for e in events] == ["meta", "error"]
+        assert events[-1]["action"] == "ERROR"
+        assert events[-1]["text"] == engine.FALLBACK_REPLY
+        assert "модель не отвечает" in events[-1]["sources"][0]
+
+    def test_no_keys_yields_stub_event(self, monkeypatch):
+        for var in ("LLM_BASE_URL", "BASE_URL", "OPENAI_BASE_URL", "LLM_API_KEY", "OPENAI_API_KEY"):
+            monkeypatch.delenv(var, raising=False)
+        events = list(engine.answer_stream("вопрос", []))
+        assert [e["event"] for e in events] == ["error"]
+        assert events[0]["action"] == "STUB"
+        assert events[0]["text"] == engine.FALLBACK_REPLY
+
+    def test_verify_enabled_delegates_to_sync(self, monkeypatch):
+        """VERIFY_ANSWERS=1: фактчек несовместим с потоком — синхронный путь
+        одним чанком, фактчек-проход при этом выполняется."""
+        monkeypatch.setenv("VERIFY_ANSWERS", "1")
+        calls = []
+
+        def fake_chat(config, messages, **kw):
+            calls.append(messages)
+            return "Черновик" if len(calls) == 1 else "Проверенный ответ"
+
+        index = _FakeIndex(FAKE_CHUNKS, (10, 0.9))
+        monkeypatch.setattr(engine, "_get_config", lambda: _ready_config())
+        monkeypatch.setattr(engine, "_get_index", lambda config: index)
+        monkeypatch.setattr(llm_client, "chat", fake_chat)
+        events = list(engine.answer_stream("вопрос", []))
+        assert [e["event"] for e in events] == ["meta", "chunk", "done"]
+        assert events[-1]["text"] == "Проверенный ответ"
+        assert len(calls) == 2  # черновик + фактчек

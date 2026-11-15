@@ -16,9 +16,11 @@ Cloud.ru Evolution Foundation Models — пример в .env.example.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import httpx
@@ -148,6 +150,76 @@ def chat(config: ModelConfig, messages: list[dict], *, max_tokens: int | None = 
     if not isinstance(answer, str) or not answer.strip():
         raise RuntimeError("LLM вернула пустой ответ")
     return answer
+
+
+def chat_stream(config: ModelConfig, messages: list[dict], *,
+                max_tokens: int | None = None) -> Iterator[str]:
+    """Потоковая генерация (SSE-режим /chat/completions, "stream": true).
+
+    Отдаёт текстовые дельты по мере поступления. Используется только
+    сайтом (ml-service -> backend -> браузер): пользователь видит ответ
+    сразу, а не после полной генерации. Сабмит (solution.py) стриминг
+    не использует — там важен только итоговый текст.
+
+    Ошибки бросает RuntimeError — engine.answer_stream превратит их
+    в ERROR-событие, ядро по-прежнему «не падает никогда».
+    """
+    payload = {
+        "model": config.llm_model,
+        "temperature": config.temperature,
+        "max_tokens": max_tokens or config.max_tokens,
+        "messages": messages,
+        "stream": True,
+    }
+    if config.disable_thinking:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    if not config.ready:
+        raise RuntimeError("LLM_BASE_URL/LLM_API_KEY не заданы (см. .env.example)")
+
+    def _open(client: httpx.Client, body: dict) -> httpx.Response:
+        request = client.build_request(
+            "POST",
+            config.base_url + "/chat/completions",
+            headers={"Authorization": "Bearer " + config.api_key},
+            json=body,
+        )
+        response = client.send(request, stream=True)
+        if response.status_code >= 400:
+            response.read()
+            raise RuntimeError(f"LLM API /chat/completions: HTTP {response.status_code}")
+        return response
+
+    with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+        try:
+            response = _open(client, payload)
+        except RuntimeError:
+            if "chat_template_kwargs" not in payload:
+                raise
+            # Прокси мог не принять chat_template_kwargs — повтор без него (D-16).
+            payload.pop("chat_template_kwargs")
+            response = _open(client, payload)
+
+        produced = False
+        try:
+            for line in response.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[len("data:"):].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                for choice in chunk.get("choices", []):
+                    delta = (choice.get("delta") or {}).get("content")
+                    if delta:
+                        produced = True
+                        yield delta
+        finally:
+            response.close()
+        if not produced:
+            raise RuntimeError("LLM вернула пустой поток")
 
 
 def embed(config: ModelConfig, texts: list[str]) -> list[list[float]]:

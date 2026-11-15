@@ -5,7 +5,9 @@
      режим отладки (latencyMs + sources + confidence), действия ANSWER/CLARIFY/
      HANDOFF/LEAD_FORM/STUB/ERROR, inline-форма заявки (201/409/отказ),
      индикатор печати со статусами прогресса, подсказки и проактивная кнопка
-     заявки после ответа, повтор при сетевой ошибке, адаптив 360px. -->
+     заявки после ответа, повтор при сетевой ошибке, адаптив 360px.
+     Стриминг: ответ печатается по мере генерации (SSE /messages/stream);
+     при недоступности потока — тихий откат на синхронный /messages. -->
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
@@ -211,6 +213,9 @@
 "use strict";
 
 const API = "";
+// Стриминг ответа по мере генерации. Если поток недоступен — тихий
+// откат на синхронный эндпоинт, поэтому флаг безопасно держать включённым.
+const STREAMING = true;
 const feed = document.getElementById("feed");
 const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
@@ -489,6 +494,134 @@ function renderFollowups(wrap, resp) {
   scrollDown();
 }
 
+/* Синхронный ответ: POST /messages -> готовый ответ целиком. */
+async function sendSync(text, typing) {
+  const resp = await api(`/api/sessions/${sessionId}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ question: text }),
+  });
+  hideTyping(typing);
+  // подсказки и CTA живут только под последним ответом
+  feed.querySelectorAll(".followups").forEach((f) => f.remove());
+  const wrap = renderMessage({
+    role: "assistant",
+    content: resp.text,
+    action: resp.action,
+    sources: resp.sources,
+    confidence: resp.confidence,
+    latencyMs: resp.latencyMs,
+    lead: resp.lead,
+  });
+  renderFollowups(wrap, resp);
+}
+
+/* Чтение SSE-потока /messages/stream: события meta -> chunk* -> done | error. */
+async function streamAnswer(text, handlers) {
+  const resp = await fetch(`${API}/api/sessions/${sessionId}/messages/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question: text }),
+  });
+  if (!resp.ok || !resp.body) {
+    const err = new Error("HTTP " + resp.status);
+    err.status = resp.status;
+    throw err;
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf("\n\n")) >= 0) {
+      const raw = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      let data = "";
+      for (const line of raw.split("\n")) {
+        if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).trim();
+      }
+      if (!data) continue;
+      let payload;
+      try { payload = JSON.parse(data); } catch (_) { continue; }
+      if (payload.event === "meta") handlers.onMeta(payload);
+      else if (payload.event === "chunk") handlers.onChunk(payload.text || "");
+      else if (payload.event === "done") { handlers.onDone(payload); return; }
+      else if (payload.event === "error") { payload._error = true; handlers.onDone(payload); return; }
+    }
+  }
+  throw new Error("stream ended without done");
+}
+
+/* Потоковый ответ: пузырь бота дорисовывается по мере генерации.
+   Если поток не открылся (старый бэкенд, сеть) — откат на sendSync:
+   пользовательское сообщение к этому моменту на сервер ещё не ушло. */
+async function sendStreaming(text, typing) {
+  let wrap = null;
+  let bubble = null;
+  let acc = "";
+  let started = false;
+  const msg = { role: "assistant" };
+
+  try {
+    await streamAnswer(text, {
+      onMeta(meta) {
+        msg.action = meta.action;
+        msg.sources = meta.sources || [];
+        msg.confidence = meta.confidence;
+      },
+      onChunk(chunkText) {
+        if (!started) {
+          started = true;
+          hideTyping(typing);
+          feed.querySelectorAll(".followups").forEach((f) => f.remove());
+          wrap = el("div", "msg bot");
+          bubble = el("div", "bubble");
+          wrap.appendChild(bubble);
+          feed.appendChild(wrap);
+        }
+        acc += chunkText;
+        bubble.textContent = acc;
+        scrollDown();
+      },
+      onDone(done) {
+        hideTyping(typing);  // error-событие могло прийти без чанков
+        msg.content = acc || done.text || "";
+        msg.latencyMs = done.latency_ms;
+        msg.lead = done.lead || null;
+        if (done._error) {
+          msg.action = done.action || "ERROR";
+          msg.sources = [];
+          msg.confidence = 0;
+        }
+        if (!wrap) {
+          feed.querySelectorAll(".followups").forEach((f) => f.remove());
+          wrap = el("div", "msg bot");
+          bubble = el("div", "bubble", msg.content);
+          wrap.appendChild(bubble);
+          feed.appendChild(wrap);
+        }
+        renderDebugBlock(wrap, msg);
+        renderActionExtras(wrap, msg);
+        renderFollowups(wrap, msg);
+        scrollDown();
+      },
+    });
+  } catch (e) {
+    if (!started) {
+      // поток не открылся: сервер сообщение не получил — безопасный откат
+      await sendSync(text, typing);
+      return;
+    }
+    // обрыв посреди ответа: показываем баннер, частичный текст остаётся;
+    // бэкенд в этом случае уже сохранил fallback-ответ в истории
+    hideTyping(typing);
+    wrap.appendChild(el("div", "banner err", "Соединение оборвалось — ответ мог сохраниться не полностью."));
+    scrollDown();
+  }
+}
+
 async function sendQuestion(text, retryOf) {
   text = (text || "").trim();
   if (!text || busy) return;
@@ -505,23 +638,11 @@ async function sendQuestion(text, retryOf) {
 
   try {
     if (!sessionId) await createSession();  // ленивое создание: первая реплика
-    const resp = await api(`/api/sessions/${sessionId}/messages`, {
-      method: "POST",
-      body: JSON.stringify({ question: text }),
-    });
-    hideTyping(typing);
-    // подсказки и CTA живут только под последним ответом
-    feed.querySelectorAll(".followups").forEach((f) => f.remove());
-    const wrap = renderMessage({
-      role: "assistant",
-      content: resp.text,
-      action: resp.action,
-      sources: resp.sources,
-      confidence: resp.confidence,
-      latencyMs: resp.latencyMs,
-      lead: resp.lead,
-    });
-    renderFollowups(wrap, resp);
+    if (STREAMING) {
+      await sendStreaming(text, typing);
+    } else {
+      await sendSync(text, typing);
+    }
   } catch (e) {
     hideTyping(typing);
     const line = el("div", "retry-line");

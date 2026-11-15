@@ -58,6 +58,26 @@ engine.answer(question: str, history: list[Message]) -> Answer
 Java-бэкенд НЕ дублирует логику: проксирует вопрос в ml-service, хранит
 сессии/диалоги/заявки в Postgres, отдаёт фронтенду.
 
+### §3.1. Потоковый ответ (stream, сайт)
+
+`POST /answer/stream` (ml-service) и `POST /api/sessions/{id}/messages/stream`
+(backend → фронтенд) — Server-Sent Events, `text/event-stream`. Запрос тот
+же, что у §3. Ответ — последовательность событий `data: {json}\n\n`:
+
+```
+{"event": "meta",  "action": "...", "sources": [...], "confidence": 0.8}
+{"event": "chunk", "text": "..."}                     — 0..N раз, дельты текста
+{"event": "done",  "text": "полный текст", "lead": {...} | null, "latency_ms": 1240}
+{"event": "error", "text": "fallback", "action": "STUB"|"ERROR",
+ "sources": [...], "latency_ms": 0}                   — вместо done при сбое
+```
+
+meta приходит первым: action/sources/confidence известны до генерации.
+Правило «ядро не падает никогда» сохраняется: любой сбой конвейера —
+error-событие с fallback-текстом. Сабмит (solution.py) поток не
+использует — только сайт. При VERIFY_ANSWERS=1 стриминг отключается:
+ответ уходит одним чанком после фактчек-прохода.
+
 HTTP API сайта (backend ↔ фронтенд) — черновик, детализирует Вадим в
 `docs/api.txt` (задача 3.2): `POST /api/sessions`, `POST /api/sessions/{id}/messages`,
 `GET /api/sessions/{id}`, `POST /api/sessions/{id}/lead`.

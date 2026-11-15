@@ -52,7 +52,8 @@ class MlServiceClientTest {
         });
         server.start();
 
-        client = new MlServiceClient("http://127.0.0.1:" + server.getAddress().getPort(), 5000);
+        client = new MlServiceClient("http://127.0.0.1:" + server.getAddress().getPort(), 5000,
+                new tools.jackson.databind.ObjectMapper());
     }
 
     @AfterEach

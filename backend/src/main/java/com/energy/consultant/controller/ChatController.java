@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,20 @@ public class ChatController {
         log.info("called method sendMessage");
 
         return ResponseEntity.ok().body(chatService.sendMessage(id, request.question()));
+    }
+
+    /**
+     * Потоковый вариант sendMessage (SSE, контракт §3.1): браузер получает
+     * события meta -> chunk* -> done | error и рисует ответ по мере генерации.
+     */
+    @PostMapping("/sessions/{id}/messages/stream")
+    public SseEmitter sendMessageStream(
+            @PathVariable UUID id,
+            @RequestBody @Valid QuestionRequest request
+    ) {
+        log.info("called method sendMessageStream");
+
+        return chatService.sendMessageStream(id, request.question());
     }
 
     @GetMapping("/sessions/{id}")
