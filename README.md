@@ -64,9 +64,15 @@ backend — Java 21, Spring Boot, PostgreSQL
 ml-service — Python, FastAPI
    │  RAG-ядро: retrieval → rerank → генерация
    ▼
-Cloud.ru Evolution Foundation Models
-   (Qwen LLM · bge-m3 embeddings · Qwen3 Reranker)
+LLM API (OpenAI-совместимый, задаётся в .env)
+   Qwen LLM · bge-m3 embeddings · Qwen3 Reranker
 ```
+
+Подключение моделей — через переменные окружения `LLM_BASE_URL` / `LLM_API_KEY` /
+`LLM_MODEL` / `EMB_MODEL` / `RERANKER_MODEL`: подойдёт любой OpenAI-совместимый
+endpoint. Мы разрабатывали на Cloud.ru Evolution Foundation Models (пример —
+`.env.example`); на платформе проверки переменные подставляются автоматически,
+менять код не нужно.
 
 **Ключевые решения:**
 
@@ -97,7 +103,8 @@ Cloud.ru Evolution Foundation Models
    ```
 2. Заполнить в `.env`:
    - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `EMB_MODEL`, `RERANKER_MODEL` —
-     Cloud.ru Evolution Foundation Models (см. комментарии в `.env.example`);
+     любой OpenAI-совместимый LLM API (мы использовали Cloud.ru Evolution
+     Foundation Models; рабочий пример с моделями — в `.env.example`);
    - `POSTGRES_PASSWORD` — любой пароль для локальной БД.
 3. Собрать и запустить:
    ```bash
@@ -122,10 +129,10 @@ Cloud.ru Evolution Foundation Models
   была бы защищена.
 - **Ответы — только по базе знаний** (19 документов Energytool). За её
   пределами бот не додумывает, а предлагает передать вопрос специалисту.
-- **Зависимость от внешнего LLM API** (Cloud.ru): время ответа обычно 4–7 с
-  (замеры — `docs/research/latency.md`). При временной недоступности API чат
-  честно показывает «техническую паузу» и продолжает работу после
-  восстановления — диалог не теряется.
+- **Зависимость от внешнего LLM API** (endpoint задаётся в `.env`, у нас —
+  Cloud.ru): время ответа обычно 4–7 с (замеры — `docs/research/latency.md`).
+  При временной недоступности API чат честно показывает «техническую паузу»
+  и продолжает работу после восстановления — диалог не теряется.
 - **Режим отладки виден всем посетителям** — требование кейса для проверки;
   в продуктовой версии был бы доступен только сотрудникам.
 - **Один инстанс, без горизонтального масштабирования** — это прототип
