@@ -10,6 +10,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>МТС Energytool — ИИ-консультант</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
   :root {
     --bg: #0e0e11;
@@ -25,6 +26,11 @@
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
+  /* тёмный скроллбар: стандартный светлый выбивался из темы */
+  * { scrollbar-width: thin; scrollbar-color: #3a3a44 transparent; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #3a3a44; border-radius: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
   body {
     background: var(--bg);
     color: var(--text);
@@ -402,10 +408,12 @@ async function initSession() {
       return;
     } catch (e) {
       if (e.status !== 404) throw e;
-      // сессия умерла — создаём новую
+      // сессия умерла — забудем её; новая создастся при первом вопросе
+      sessionId = null;
+      localStorage.removeItem("sessionId");
     }
   }
-  await createSession();
+  // сессию не создаём заранее: пустые сессии засоряли панель менеджера
   clearFeed();
   renderWelcome();
 }
@@ -445,6 +453,7 @@ async function sendQuestion(text, retryOf) {
   const typing = showTyping();
 
   try {
+    if (!sessionId) await createSession();  // ленивое создание: первая реплика
     const resp = await api(`/api/sessions/${sessionId}/messages`, {
       method: "POST",
       body: JSON.stringify({ question: text }),
@@ -496,17 +505,15 @@ input.addEventListener("input", () => {
   input.style.height = Math.min(input.scrollHeight, 120) + "px";
 });
 
-newChatBtn.onclick = async () => {
+newChatBtn.onclick = () => {
   if (busy) return;
-  setBusy(true);
-  try {
-    await createSession();
-    clearFeed();
-    renderWelcome();
-  } finally {
-    setBusy(false);
-    input.focus();
-  }
+  // не создаём сессию заранее — она появится с первым сообщением
+  sessionId = null;
+  localStorage.removeItem("sessionId");
+  leadSubmitted = false;
+  clearFeed();
+  renderWelcome();
+  input.focus();
 };
 
 debugToggle.checked = localStorage.getItem("debugMode") === "1";

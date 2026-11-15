@@ -9,6 +9,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Панель менеджера — МТС Energytool</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
   :root {
     --bg: #0e0e11;
@@ -23,6 +24,11 @@
     --radius: 14px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  /* тёмный скроллбар */
+  * { scrollbar-width: thin; scrollbar-color: #3a3a44 transparent; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #3a3a44; border-radius: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
   body {
     background: var(--bg); color: var(--text);
     font-family: "MTS Sans", "Segoe UI", Roboto, Arial, sans-serif;
