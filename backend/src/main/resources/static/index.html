@@ -4,7 +4,8 @@
      Реализовано: лента, «Новый диалог», восстановление сессии из localStorage,
      режим отладки (latencyMs + sources + confidence), действия ANSWER/CLARIFY/
      HANDOFF/LEAD_FORM/STUB/ERROR, inline-форма заявки (201/409/отказ),
-     индикатор печати, повтор при сетевой ошибке, адаптив 360px. -->
+     индикатор печати со статусами прогресса, подсказки и проактивная кнопка
+     заявки после ответа, повтор при сетевой ошибке, адаптив 360px. -->
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
@@ -133,6 +134,22 @@
   .lead-form input:focus { border-color: var(--red); }
   .lead-form .lf-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .lead-form .lf-error { color: #f09aa2; font-size: 12px; display: none; }
+
+  .status-line { font-size: 12px; color: var(--text-dim); margin-top: 6px; }
+
+  .followups { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip-btn {
+    background: var(--bg-panel); border: 1px solid var(--border); color: var(--text-dim);
+    border-radius: 999px; padding: 6px 12px; font-size: 12.5px; cursor: pointer;
+    transition: border-color .2s, color .2s;
+  }
+  .chip-btn:hover { border-color: var(--red); color: var(--text); }
+  .cta-btn {
+    background: transparent; border: 1px solid var(--red); color: var(--red);
+    border-radius: 999px; padding: 6px 14px; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; transition: background .2s, color .2s;
+  }
+  .cta-btn:hover { background: var(--red); color: #fff; }
 
   .typing { display: inline-flex; gap: 4px; padding: 4px 2px; }
   .typing span {
@@ -358,11 +375,13 @@ function renderLeadForm(container, msg) {
       });
       leadSubmitted = true;
       form.replaceWith(el("div", "banner ok", "Заявка отправлена — менеджер свяжется с вами."));
+      feed.querySelectorAll(".followups").forEach((f) => f.remove());
       scrollDown();
     } catch (e) {
       if (e.status === 409) {
         leadSubmitted = true;
         form.replaceWith(el("div", "banner ok", "Заявка уже отправлена — менеджер свяжется с вами."));
+        feed.querySelectorAll(".followups").forEach((f) => f.remove());
       } else {
         submit.disabled = false;
         errLine.textContent = "Не удалось отправить заявку. Попробуйте ещё раз.";
@@ -432,10 +451,42 @@ function showTyping() {
   const dots = el("div", "typing");
   dots.appendChild(el("span")); dots.appendChild(el("span")); dots.appendChild(el("span"));
   b.appendChild(dots);
+  // сменяющиеся статусы: ожидание с видимым прогрессом переносится легче
+  const status = el("div", "status-line", "Ищу в базе знаний…");
+  b.appendChild(status);
+  const stages = ["Ищу в базе знаний…", "Формулирую ответ…", "Почти готово…"];
+  let stage = 0;
+  t._timer = setInterval(() => {
+    stage = Math.min(stage + 1, stages.length - 1);
+    status.textContent = stages[stage];
+  }, 2500);
   t.appendChild(b);
   feed.appendChild(t);
   scrollDown();
   return t;
+}
+
+function hideTyping(t) {
+  if (t && t._timer) clearInterval(t._timer);
+  if (t) t.remove();
+}
+
+/* подсказки и проактивная заявка после ответа бота */
+function renderFollowups(wrap, resp) {
+  if (resp.action !== "ANSWER") return;
+  const box = el("div", "followups");
+  for (const q of ["Расскажите подробнее", "Сколько это стоит?", "Что нужно для старта?"]) {
+    const c = el("button", "chip-btn", q);
+    c.onclick = () => sendQuestion(q);
+    box.appendChild(c);
+  }
+  if (!leadSubmitted) {
+    const cta = el("button", "cta-btn", "Оформить заявку менеджеру");
+    cta.onclick = () => sendQuestion("Хочу оставить заявку");
+    box.appendChild(cta);
+  }
+  wrap.appendChild(box);
+  scrollDown();
 }
 
 async function sendQuestion(text, retryOf) {
@@ -458,8 +509,10 @@ async function sendQuestion(text, retryOf) {
       method: "POST",
       body: JSON.stringify({ question: text }),
     });
-    typing.remove();
-    renderMessage({
+    hideTyping(typing);
+    // подсказки и CTA живут только под последним ответом
+    feed.querySelectorAll(".followups").forEach((f) => f.remove());
+    const wrap = renderMessage({
       role: "assistant",
       content: resp.text,
       action: resp.action,
@@ -468,8 +521,9 @@ async function sendQuestion(text, retryOf) {
       latencyMs: resp.latencyMs,
       lead: resp.lead,
     });
+    renderFollowups(wrap, resp);
   } catch (e) {
-    typing.remove();
+    hideTyping(typing);
     const line = el("div", "retry-line");
     line.appendChild(el("span", null, "Не удалось отправить. "));
     const retry = el("button", null, "Повторить?");
