@@ -207,14 +207,15 @@ def chat_stream(config: ModelConfig, messages: list[dict], *,
     with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
         try:
             response = _open(client, payload)
-        except RuntimeError:
+        except (RuntimeError, httpx.TransportError):
+            # RuntimeError — прокси отверг параметр (4xx); TransportError —
+            # Cloud.ru иногда рвёт соединение на reasoning_effort (замер 16.11).
             if "reasoning_effort" not in payload:
                 raise
-            # Прокси мог не принять reasoning_effort — повтор без него (D-16).
             payload.pop("reasoning_effort")
             try:
                 response = _open(client, payload)
-            except RuntimeError:
+            except (RuntimeError, httpx.TransportError):
                 if "chat_template_kwargs" not in payload:
                     raise
                 payload.pop("chat_template_kwargs")
