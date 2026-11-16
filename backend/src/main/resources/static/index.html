@@ -215,7 +215,7 @@
 const API = "";
 // Стриминг ответа по мере генерации. Если поток недоступен — тихий
 // откат на синхронный эндпоинт, поэтому флаг безопасно держать включённым.
-const STREAMING = true;
+const STREAMING = false; // SSE отключён: /answer/stream не отдаёт события, ответ идёт обычным путём
 const feed = document.getElementById("feed");
 const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
