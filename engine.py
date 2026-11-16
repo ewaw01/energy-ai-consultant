@@ -257,7 +257,10 @@ def _prepare(question: str, history: list[Message]) -> _Prepared:
     lead_wanted = _lead_detected(user_messages)
 
     fragments = [f"[{c.doc_name}]\n{c.text}" for c in chunks]
-    messages = prompts.build_answer_prompt(question, history_dicts, fragments)
+    # lead_wanted влияет на суффикс промпта: при заявке текст приглашает
+    # заполнить форму под сообщением, а не спрашивает регион/мощность.
+    messages = prompts.build_answer_prompt(question, history_dicts, fragments,
+                                           lead_wanted=lead_wanted)
 
     action, confidence = "ANSWER", 0.8
     if lead_wanted:

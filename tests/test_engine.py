@@ -159,6 +159,16 @@ class TestPromptAssembly:
         assert messages[-1]["content"].startswith("вопрос")  # + суффикс-напоминание
         assert {"role": "user", "content": "раньше спрашивал"} in messages
 
+    def test_build_answer_prompt_lead_suffix(self):
+        """При заявке суффикс приглашает заполнить форму, а не спрашивать
+        регион/мощность (замечание Вики: текст и форма не стыковались)."""
+        import prompts
+        messages = prompts.build_answer_prompt(
+            "Хочу оставить заявку", [], ["[doc.md]\nтекст"], lead_wanted=True)
+        last = messages[-1]["content"]
+        assert "форма" in last
+        assert "регион" in last  # в инструкции «не задавай вопросов про регион…»
+
 
 class TestVerifyPass:
     def test_verify_replaces_draft(self, monkeypatch):

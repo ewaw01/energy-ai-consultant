@@ -15,6 +15,7 @@ retrieval.py, prompts.py, llm_client.py, _stub.py оттуда (PYTHONPATH).
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 
 # Корень репозитория — в sys.path (локальный запуск из ml-service/).
@@ -24,9 +25,28 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.responses import StreamingResponse  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
+import engine  # noqa: E402
 from engine import Message, answer, answer_stream  # noqa: E402
 
 app = FastAPI(title="NodusTech ML-service", version="0.1.0")
+
+
+def _warmup() -> None:
+    """Строим поисковый индекс сразу при старте: иначе его построение ложится
+    на ПЕРВЫЙ вопрос клиента и тот ждёт заметно дольше остальных (замечание
+    Вики при прогоне: первые ответы по 13–34 с). Ошибка не роняет сервис —
+    индекс построится лениво при первом запросе, как раньше."""
+    try:
+        engine._get_index(engine._get_config())
+        print("warmup: поисковый индекс готов", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(f"warmup: индекс не построен ({exc}), построится при первом запросе",
+              file=sys.stderr)
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    threading.Thread(target=_warmup, daemon=True).start()
 
 
 class MessageIn(BaseModel):
@@ -73,4 +93,5 @@ def post_answer_stream(req: AnswerRequest) -> StreamingResponse:
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok"}
+    # status всегда ok (compose-healthcheck), готовность индекса — отдельным полем.
+    return {"status": "ok", "index_ready": engine._INDEX is not None}

@@ -278,7 +278,16 @@ function renderDebugBlock(container, msg) {
 function renderActionExtras(container, msg) {
   if (msg.role !== "assistant") return;
   if (msg.action === "HANDOFF") {
-    container.appendChild(el("div", "banner handoff", "Вопрос передан специалисту — мы свяжемся с вами."));
+    // Честная плашка: контактов в диалоге нет, обещать «мы свяжемся» нельзя.
+    container.appendChild(el("div", "banner handoff",
+      "Этого вопроса нет в моих материалах Energytool."));
+    if (!leadSubmitted) {
+      const box = el("div", "followups");
+      const cta = el("button", "cta-btn", "Оставить заявку специалисту");
+      cta.onclick = () => sendQuestion("Хочу оставить заявку");
+      box.appendChild(cta);
+      container.appendChild(box);
+    }
   }
   if (msg.action === "ERROR") {
     container.appendChild(el("div", "banner err", "Техническая пауза — попробуйте ещё раз через минуту."));
