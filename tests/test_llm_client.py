@@ -51,9 +51,28 @@ class TestDisableThinking:
         bodies = _capture_post(monkeypatch)
         llm_client.chat(_config(True), [{"role": "user", "content": "hi"}])
         assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
+        assert bodies[0]["reasoning_effort"] == "none"
+
+    def test_retry_only_reasoning_effort_rejected(self, monkeypatch):
+        """Прокси принимает chat_template_kwargs, но не reasoning_effort —
+        один повтор без reasoning_effort (замер Cloud.ru, 16.11)."""
+        bodies = []
+
+        def rejecting_post(client, config, endpoint, body):
+            bodies.append(dict(body))
+            if "reasoning_effort" in body:
+                raise RuntimeError("LLM API /chat/completions: HTTP 400")
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+        monkeypatch.setattr(llm_client, "_post", rejecting_post)
+        text = llm_client.chat(_config(True), [{"role": "user", "content": "hi"}])
+        assert text == "ok"
+        assert len(bodies) == 2
+        assert "chat_template_kwargs" in bodies[1]
 
     def test_retry_without_kwargs_on_rejection(self, monkeypatch):
-        """Прокси не принял chat_template_kwargs — повтор без него (D-16)."""
+        """Прокси не принял оба anti-reasoning параметра — двухступенчатый
+        fallback: сначала сбрасываем reasoning_effort, затем chat_template_kwargs."""
         bodies = []
 
         def rejecting_post(client, config, endpoint, body):
@@ -65,9 +84,10 @@ class TestDisableThinking:
         monkeypatch.setattr(llm_client, "_post", rejecting_post)
         text = llm_client.chat(_config(True), [{"role": "user", "content": "hi"}])
         assert text == "ok"
-        assert len(bodies) == 2
-        assert "chat_template_kwargs" in bodies[0]
-        assert "chat_template_kwargs" not in bodies[1]
+        assert len(bodies) == 3
+        assert "reasoning_effort" in bodies[0] and "chat_template_kwargs" in bodies[0]
+        assert "reasoning_effort" not in bodies[1] and "chat_template_kwargs" in bodies[1]
+        assert "reasoning_effort" not in bodies[2] and "chat_template_kwargs" not in bodies[2]
 
     def test_no_retry_when_flag_off(self, monkeypatch):
         def rejecting_post(client, config, endpoint, body):

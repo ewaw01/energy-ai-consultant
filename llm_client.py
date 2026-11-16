@@ -63,10 +63,12 @@ class ModelConfig:
     max_workers: int
     top_k: int
     reranker_top_n: int
-    # Отключать ли reasoning-режим у Qwen (chat_template_kwargs.enable_thinking=false).
+    # Отключать ли reasoning-режим у Qwen. Шлём ДВА параметра сразу:
+    # reasoning_effort="none" (стандартный OpenAI, понимает Cloud.ru) и
+    # chat_template_kwargs.enable_thinking=false (vLLM на платформе).
     # По умолчанию ВКЛЮЧЕНО (D-16 после разведки: 274,9 с на платформе);
-    # явно выключить — DISABLE_THINKING=0. Если прокси не принимает параметр,
-    # chat() повторяет запрос без него.
+    # явно выключить — DISABLE_THINKING=0. Если прокси не принимает параметры,
+    # chat() последовательно повторяет запрос без них.
     disable_thinking: bool = False
 
     @property
@@ -133,19 +135,31 @@ def chat(config: ModelConfig, messages: list[dict], *, max_tokens: int | None = 
         "messages": messages,
     }
     if config.disable_thinking:
-        # Qwen с Reasoning: без этого флага модель тратит сотни скрытых
-        # токенов на «рассуждения» — медленнее и дороже (D-15).
+        # Qwen с Reasoning: без отключения модель тратит сотни скрытых
+        # токенов на «рассуждения» — медленнее и дороже (D-15), на сложных
+        # вопросах уходит за тайм-аут. Cloud.ru игнорирует chat_template_kwargs
+        # (принимает 200, но reasoning_tokens остаются — замер Вадима, 16.11),
+        # зато понимает стандартный reasoning_effort="none"; vLLM-платформа,
+        # наоборот, понимает chat_template_kwargs. Шлём оба.
+        payload["reasoning_effort"] = "none"
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
         try:
             result = _post(client, config, "/chat/completions", payload)
         except RuntimeError:
-            if "chat_template_kwargs" not in payload:
+            if "reasoning_effort" not in payload:
                 raise
-            # Прокси мог не принять chat_template_kwargs (4xx) — повторяем
-            # без него, тогда работаем как v1 (D-16).
-            payload.pop("chat_template_kwargs")
-            result = _post(client, config, "/chat/completions", payload)
+            # Прокси мог не принять reasoning_effort (4xx) — повторяем без него,
+            # chat_template_kwargs остаётся (для vLLM этого достаточно).
+            payload.pop("reasoning_effort")
+            try:
+                result = _post(client, config, "/chat/completions", payload)
+            except RuntimeError:
+                if "chat_template_kwargs" not in payload:
+                    raise
+                # Прокси не принял и chat_template_kwargs — работаем как v1 (D-16).
+                payload.pop("chat_template_kwargs")
+                result = _post(client, config, "/chat/completions", payload)
     answer = result["choices"][0]["message"].get("content", "")
     if not isinstance(answer, str) or not answer.strip():
         raise RuntimeError("LLM вернула пустой ответ")
@@ -172,6 +186,7 @@ def chat_stream(config: ModelConfig, messages: list[dict], *,
         "stream": True,
     }
     if config.disable_thinking:
+        payload["reasoning_effort"] = "none"
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     if not config.ready:
         raise RuntimeError("LLM_BASE_URL/LLM_API_KEY не заданы (см. .env.example)")
@@ -193,11 +208,17 @@ def chat_stream(config: ModelConfig, messages: list[dict], *,
         try:
             response = _open(client, payload)
         except RuntimeError:
-            if "chat_template_kwargs" not in payload:
+            if "reasoning_effort" not in payload:
                 raise
-            # Прокси мог не принять chat_template_kwargs — повтор без него (D-16).
-            payload.pop("chat_template_kwargs")
-            response = _open(client, payload)
+            # Прокси мог не принять reasoning_effort — повтор без него (D-16).
+            payload.pop("reasoning_effort")
+            try:
+                response = _open(client, payload)
+            except RuntimeError:
+                if "chat_template_kwargs" not in payload:
+                    raise
+                payload.pop("chat_template_kwargs")
+                response = _open(client, payload)
 
         produced = False
         try:
