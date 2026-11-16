@@ -186,7 +186,7 @@ endpoint. Мы разрабатывали на Cloud.ru Evolution Foundation Mod
 Локально (нужны Python 3.12+ и `pip install pytest`):
 
 ```bash
-make test      # 59 тестов каркаса и ядра
+make test      # 61 тест каркаса и ядра
 make lint      # синтаксис кода сабмита
 make submit    # ZIP для платформы (solution.py + ядро + requirements.txt)
 ```
@@ -209,7 +209,7 @@ make submit    # ZIP для платформы (solution.py + ядро + require
 | `solution.py` | точка входа сабмита платформы → `submission.csv` |
 | `ml-service/` | FastAPI-обёртка ядра (`/answer`, `/answer/stream`) |
 | `backend/` | Java Spring Boot: API, PostgreSQL, статика чата и панели менеджера |
-| `tests/`, `eval*.py` | 59 автотестов и офлайн-стенд качества с эталонами |
+| `tests/`, `eval*.py` | 61 автотест и офлайн-стенд качества с эталонами |
 | `docs/design/contracts.md` | контракты: ядро ↔ сервисы ↔ фронтенд (включая SSE) |
 | `docs/decisions.txt` | журнал решений и лог всех сабмитов с рассуждениями |
 | `docs/organizers.md` | уточнения организаторов кейса |
