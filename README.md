@@ -130,19 +130,25 @@ endpoint. Мы разрабатывали на Cloud.ru Evolution Foundation Mod
 
 1. Склонировать репозиторий и подготовить переменные:
    ```bash
-   git clone https://github.com/ewaw01/NodusTech.git && cd NodusTech
+   git clone https://github.com/ewaw01/energy-ai-consultant.git && cd energy-ai-consultant
    cp .env.example .env
    ```
-2. Заполнить в `.env`:
+2. Положить базу знаний — архив `knowledge-base.zip` с `.md`/`.txt` файлами:
+   ```
+   data/knowledge-base.zip
+   ```
+   В репозитории его нет: материалы кейса не публикуются. Без архива сервисы
+   запустятся, но бот будет отвечать заглушкой. Подробнее — `data/README.md`.
+3. Заполнить в `.env`:
    - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `EMB_MODEL`, `RERANKER_MODEL` —
      любой OpenAI-совместимый LLM API (мы использовали Cloud.ru Evolution
      Foundation Models; рабочий пример с моделями — в `.env.example`);
    - `POSTGRES_PASSWORD` — любой пароль для локальной БД.
-3. Собрать и запустить:
+4. Собрать и запустить:
    ```bash
    docker compose up --build
    ```
-4. Открыть:
+5. Открыть:
    - **чат** — http://localhost:8080
    - **режим отладки** — переключатель в шапке чата (время ответа, документы
      базы знаний, уверенность);
